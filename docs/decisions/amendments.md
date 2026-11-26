@@ -100,3 +100,6 @@ Each entry corrects a record. Its bold lead names the record possessively ("W1's
 - **W17's first decision, the close at a lock** (2026-11-25, W27): it reaches a browser Android has frozen only once
   the browser is opened, so a foreground service keeps encriox from being frozen while it holds the keys, and it
   closes after five minutes in the background as at a lock.
+- **W22's first flag, what a page's tag says** (2026-11-26, W28): that the page is one sealed under the key and changed
+  in nothing since, not where it belongs nor that it is the newest copy of it; page 1's first 32 bytes are under no
+  tag.

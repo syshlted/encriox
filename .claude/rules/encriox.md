@@ -59,6 +59,14 @@ nothing in the clear at rest.
 
 ## Traps already paid for
 
+- **A change to a vendored crate's file needs its checksum changed too**, in the crate's `.cargo-checksum.json`, or
+  cargo refuses the crate: the rename of 2026-11-25 changed a comment in libsqlite3-sys's `build.rs`, and every
+  prefix from 0004 failed to build until W28. `sha256sum` the file and write its entry; never empty `files`.
+- **`build` warns when the checkout is not `patches/`** (W28): a series written since, or a change not committed.
+  Building a prefix warns too, as it should.
+- **A build from another environment configures again**, and may compile all of Gecko again: `config.status` older
+  than the objdir's `.mozconfig.json`, which keeps the last build's environment, made W28's first prefix take 60
+  minutes on an objdir already built.
 - **`fetch` reads `patches/` only once its clone is done**, minutes in: a series written meanwhile is the one it
   applies (W26).
 - **Cargo takes a vendored crate as it was built last, by its version alone** (W25): an objdir built before patch 0004
@@ -83,7 +91,8 @@ nothing in the clear at rest.
   database held its row, one visit and one bookmark, in the clear, with places' own 32 KiB pages and no reserved bytes,
   through obfsvfs as SQLite's default VFS; and a new process listed it in History again. Without patch 0007 it was
   killed at its first start.
-- **obfsvfs's 23 tests pass** at the tip on this machine (`check-obfsvfs-host`), the same files as stage 3's tip's.
+- **obfsvfs's 25 tests pass** at the tip on this machine (`check-obfsvfs-host`), stage 3's tip's 23 and two of W28's,
+  for a damaged header and a repair stopped once its copy was whole.
 
 ## Decisions
 
@@ -96,6 +105,7 @@ nothing in the clear at rest.
 | W21, W24, W25 | What patches 0001 to 0006 carry, and what the spike measured of them |
 | W22 | Nothing in the clear at rest (point 3) |
 | W26 | The series begins: the layout, and stage 3's sealing as six patches |
+| W28 | The series builds again; a damaged header is damage; a stopped repair is finished; what a tag says |
 
 ## Open here
 

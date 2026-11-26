@@ -15,6 +15,15 @@ is counted, so that the recovery passes over it rather than stopping.
 It is refused under another key, for a database in the clear, and where
 the recovery reads no table, each leaving the database as it was.
 
+A database is in the clear only if its header says so and no page of
+it carries the key's check: the header is in the clear and under no
+tag, and a sealed one whose header is damaged is damage, never a
+database in the clear, which may be deleted. A repair's copy, once
+whole, is named so before anything of the damaged database goes, and
+the next check or repair moves it into place, should the repair stop
+before it does: never begun again from a database that has lost its
+log.
+
 The copy runs with foreign keys off, which this SQLite turns on and
 the recovery's own pragma, inside its transaction, cannot turn off, as
 it writes rows ahead of those they refer to; the rows left referring
@@ -22,14 +31,14 @@ to a row lost with the damaged pages are then dropped, and counted: a
 visit without its page, a bookmark without its folder.
 
 The stage 3 spike's patch 0011, and 0016's repair, as one
-(encriox W25).
+(encriox W25), with two fixes of encriox's own (W28).
 
-Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../components/support/sql/src/lib.rs         |   1 +
- .../components/support/sql/src/obfsvfs.rs     | 112 +++-
- .../support/sql/src/obfsvfs_repair.rs         | 551 ++++++++++++++++++
- 3 files changed, 645 insertions(+), 19 deletions(-)
+ .../components/support/sql/src/obfsvfs.rs     | 130 +++-
+ .../support/sql/src/obfsvfs_repair.rs         | 614 ++++++++++++++++++
+ 3 files changed, 726 insertions(+), 19 deletions(-)
  create mode 100644 third_party/application-services/components/support/sql/src/obfsvfs_repair.rs
 
 diff --git a/third_party/application-services/components/support/sql/src/lib.rs b/third_party/application-services/components/support/sql/src/lib.rs
@@ -45,7 +54,7 @@ index 7474fc2323..9848fb3cf9 100644
  pub mod path;
  mod repeat;
 diff --git a/third_party/application-services/components/support/sql/src/obfsvfs.rs b/third_party/application-services/components/support/sql/src/obfsvfs.rs
-index c0178af0b2..e2a7270f3c 100644
+index c0178af0b2..2ffd36e62c 100644
 --- a/third_party/application-services/components/support/sql/src/obfsvfs.rs
 +++ b/third_party/application-services/components/support/sql/src/obfsvfs.rs
 @@ -26,6 +26,9 @@
@@ -198,13 +207,31 @@ index c0178af0b2..e2a7270f3c 100644
      let Ok(path) = path.to_str() else {
          return OnDisk::Unreadable;
      };
-@@ -599,19 +669,18 @@ fn checks(file: &mut std::fs::File, first: u64, stride: u64, check: &[u8; CHECK_
+@@ -599,19 +669,36 @@ fn checks(file: &mut std::fs::File, first: u64, stride: u64, check: &[u8; CHECK_
      found
  }
  
 -/// The key a file's name hands over, which a log's and a journal's name carry too: None if it names none, Err if it
 -/// names one that [`sealed_name`] was not given.
 -unsafe fn key_in(name: *const c_char) -> Option<Result<[u8; KEY_BYTES], ()>> {
++/// Whether a page of the database at `path` carries `key`'s check: sealed under it, whatever its header, which is in
++/// the clear and under no tag, says.
++pub(crate) fn sealed_under(path: &Path, key: &[u8]) -> bool {
++    let Ok(mut key) = <[u8; KEY_BYTES]>::try_from(key) else {
++        return false;
++    };
++    let check = check_of(&key);
++    key.fill(0);
++    let Some(check) = check else {
++        return false;
++    };
++    let mut file = match std::fs::File::open(path) {
++        Ok(file) => file,
++        Err(_) => return false,
++    };
++    checks(&mut file, 0, PAGE_SIZE as u64, &check) == Some(Verdict::Its)
++}
++
 +/// The key a file's name hands over, by its handle, which a log's and a journal's name carry too: None if it names
 +/// none, Err if it names one that [`sealed_name`] was not given.
 +unsafe fn key_in(name: *const c_char) -> Option<Result<(u64, Kept), ()>> {
@@ -226,7 +253,7 @@ index c0178af0b2..e2a7270f3c 100644
  }
  
  unsafe extern "C" fn obfs_open(
-@@ -639,13 +708,16 @@ unsafe extern "C" fn obfs_open(
+@@ -639,13 +726,16 @@ unsafe extern "C" fn obfs_open(
          ffi::sqlite3_database_file_object(name)
      };
      let key = match key_in(name) {
@@ -245,7 +272,7 @@ index c0178af0b2..e2a7270f3c 100644
          None => None,
      };
      if kind == Kind::Database {
-@@ -665,7 +737,7 @@ unsafe extern "C" fn obfs_open(
+@@ -665,7 +755,7 @@ unsafe extern "C" fn obfs_open(
              _ => {}
          }
      }
@@ -254,7 +281,7 @@ index c0178af0b2..e2a7270f3c 100644
          return below_vfs_call!(vfs, xOpen, ffi::SQLITE_CANTOPEN, name, file, flags, out_flags);
      };
      let (Some(cipher), Some(check)) = (Cipher::new(&key), check_of(&key)) else {
-@@ -687,6 +759,8 @@ unsafe extern "C" fn obfs_open(
+@@ -687,6 +777,8 @@ unsafe extern "C" fn obfs_open(
              in_checkpoint: false,
              // A log or a journal opens once its database has.
              key_is_its: is_ours(database) && (*(database as *mut ObfsFile)).key_is_its,
@@ -265,10 +292,10 @@ index c0178af0b2..e2a7270f3c 100644
      key.fill(0);
 diff --git a/third_party/application-services/components/support/sql/src/obfsvfs_repair.rs b/third_party/application-services/components/support/sql/src/obfsvfs_repair.rs
 new file mode 100644
-index 0000000000..aa41b12f3f
+index 0000000000..50f7f6d1fe
 --- /dev/null
 +++ b/third_party/application-services/components/support/sql/src/obfsvfs_repair.rs
-@@ -0,0 +1,551 @@
+@@ -0,0 +1,614 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
@@ -322,8 +349,10 @@ index 0000000000..aa41b12f3f
 +}
 +
 +/// Whether the sealed database at `path` opens under `key`, read through, before its component opens it. It changes
-+/// nothing but its log's index, as any open does: the log is never checkpointed into the database.
++/// nothing but its log's index, as any open does: the log is never checkpointed into the database. A repair stopped
++/// once its copy was whole is finished first ([`finish_repair`]).
 +pub fn check(path: &Path, key: &[u8]) -> Result<State, Error> {
++    finish_repair(path)?;
 +    match std::fs::metadata(path) {
 +        // A database whose file is empty is new; SQLite deletes its log at an open, whatever the key.
 +        Ok(meta) if meta.len() == 0 => return Ok(State::Missing),
@@ -332,7 +361,8 @@ index 0000000000..aa41b12f3f
 +        Err(e) => return Err(Error::Io("read", e)),
 +    }
 +    if matches!(obfsvfs::on_disk(&c_path(path)?), OnDisk::Clear) {
-+        return Ok(State::InTheClear);
++        // Its header, in the clear and under no tag, damaged in a sealed database, whose pages carry the key's check.
++        return Ok(if obfsvfs::sealed_under(path, key) { State::Damaged } else { State::InTheClear });
 +    }
 +    let (name, handle) = obfsvfs::sealed_name_with_handle(path, key)?;
 +    let read = read_through(&name);
@@ -368,9 +398,11 @@ index 0000000000..aa41b12f3f
 +/// Refused under a key that is not the database's, for one in the clear, and where the recovery fails or reads no
 +/// table, each leaving the database as it was.
 +pub fn repair(path: &Path, key: &[u8]) -> Result<Repaired, Error> {
++    finish_repair(path)?;
 +    match obfsvfs::on_disk(&c_path(path)?) {
 +        OnDisk::Missing => return Err(Error::Missing),
-+        OnDisk::Clear => return Err(Error::InTheClear),
++        // A sealed one whose header is damaged is left to its open, which refuses it.
++        OnDisk::Clear if !obfsvfs::sealed_under(path, key) => return Err(Error::InTheClear),
 +        _ => {}
 +    }
 +    let repaired = sibling(path, ".repair");
@@ -387,22 +419,43 @@ index 0000000000..aa41b12f3f
 +            return Err(e);
 +        }
 +    };
-+    // The damaged database's log first: SQLite would read its frames into the new database as its own.
-+    for suffix in ["-wal", "-shm", "-journal"] {
-+        remove_file(&sibling(path, suffix))?;
-+    }
-+    std::fs::rename(&repaired, path).map_err(|e| Error::Io("moved into place", e))?;
-+    if let Some(dir) = path.parent() {
-+        if let Err(e) = std::fs::File::open(dir).and_then(|dir| dir.sync_all()) {
-+            warn!("obfsvfs: the repaired database's directory could not be synced: {e}");
-+        }
-+    }
++    // Named whole before anything of the damaged database goes, so that a repair stopped after this is finished, and
++    // never begun again from a database that has lost its log.
++    std::fs::rename(&repaired, sibling(path, ".repaired")).map_err(|e| Error::Io("named whole", e))?;
++    sync_directory(path);
++    finish_repair(path)?;
 +    Ok(Repaired {
 +        tables,
 +        rows,
 +        unreadable_pages,
 +        dangling_rows,
 +    })
++}
++
++/// Moves a repair's whole copy, `.repaired`, into the place of the database at `path`, the damaged database's log, its
++/// log's index and its journal gone first: SQLite would read their frames into the copy as its own. Nothing if there
++/// is none.
++fn finish_repair(path: &Path) -> Result<(), Error> {
++    let whole = sibling(path, ".repaired");
++    match std::fs::symlink_metadata(&whole) {
++        Ok(_) => {}
++        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
++        Err(e) => return Err(Error::Io("read", e)),
++    }
++    for suffix in ["-wal", "-shm", "-journal"] {
++        remove_file(&sibling(path, suffix))?;
++    }
++    std::fs::rename(&whole, path).map_err(|e| Error::Io("moved into place", e))?;
++    sync_directory(path);
++    Ok(())
++}
++
++fn sync_directory(path: &Path) {
++    if let Some(dir) = path.parent() {
++        if let Err(e) = std::fs::File::open(dir).and_then(|dir| dir.sync_all()) {
++            warn!("obfsvfs: the repaired database's directory could not be synced: {e}");
++        }
++    }
 +}
 +
 +/// Runs SQLite's recovery from the database by `input_name`, lenient, into a new one by `output_name`, drops the rows
@@ -799,6 +852,43 @@ index 0000000000..aa41b12f3f
 +        let conn = open(&path, &KEY).unwrap();
 +        let broken: i64 = conn.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r.get(0)).unwrap();
 +        assert_eq!(broken, 0);
++    }
++
++    #[test]
++    fn test_a_sealed_database_whose_header_is_damaged_is_damage_never_in_the_clear() {
++        let (copy, path) = made(500, 0);
++        let whole = std::fs::read(&path).unwrap();
++        // The page size, and the reserved bytes: in the clear on disk, outside any tag.
++        for (at, value) in [(16, 0x10u8), (20, 0)] {
++            let mut bytes = whole.clone();
++            bytes[at] = value;
++            std::fs::write(&path, &bytes).unwrap();
++            let before = files(copy.path());
++            assert_eq!(check(&path, &KEY).unwrap(), State::Damaged, "byte {at}");
++            let e = repair(&path, &KEY).unwrap_err();
++            assert!(!matches!(e, Error::InTheClear), "byte {at}: {e}");
++            assert_eq!(files(copy.path()), before, "byte {at}: the database was changed");
++        }
++    }
++
++    #[test]
++    fn test_a_repair_stopped_once_its_copy_was_whole_is_finished_never_begun_again() {
++        let (copy, path) = made(2000, 300);
++        let (page, lost) = leaves(&path)[1];
++        damage(&path, page);
++        // The repair, run on a copy of the damaged database and its log, then stopped where its copy is whole and
++        // the damaged database's log is gone: what the log held is in the copy alone.
++        let elsewhere = tempfile::tempdir().unwrap();
++        let other = elsewhere.path().join("places.sqlite");
++        std::fs::copy(&path, &other).unwrap();
++        std::fs::copy(sibling(&path, "-wal"), sibling(&other, "-wal")).unwrap();
++        repair(&other, &KEY).unwrap();
++        std::fs::copy(&other, sibling(&path, ".repaired")).unwrap();
++        remove_file(&sibling(&path, "-wal")).unwrap();
++        assert_eq!(check(&path, &KEY).unwrap(), State::Opens);
++        let names: Vec<_> = files(copy.path()).into_iter().map(|(name, _)| name).collect();
++        assert_eq!(names, ["places.sqlite"]);
++        assert_eq!(rows(&path).unwrap(), 2300 - lost);
 +    }
 +
 +    #[test]

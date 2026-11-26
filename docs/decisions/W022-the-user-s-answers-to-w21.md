@@ -62,7 +62,9 @@ After W21, the user answered its six flags:
    damaged first page does. W6 keeps `encriox.key` from ever changing, and each database's key is derived from it, so
    a wrong key should not arise; the prompt treats both as damage.~~ **A key check tells them apart** (amended the
    same day, on the user's word, "yes, add the key check next session"): the user asked whether checks within the
-   file could say it is whole. Each page's GCM tag already does, page by page, and SQLite's `integrity_check` does
+   file could say it is whole. ~~Each page's GCM tag already does, page by page,~~ Each page's GCM tag says that it is
+   a page sealed under the key and changed in nothing since, not where it belongs nor that it is the newest copy of it,
+   and page 1's first 32 bytes, in the clear, are under no tag (amended by W28); SQLite's `integrity_check` does
    for what joins them; what no tag says is why one fails. Every sealed page gains, in the 4 reserved bytes that are
    zero now, a check derived from the database's key, an HMAC of a label of its own under it, which tells nothing of
    the key. At an open, a check that is not the key's means the wrong key: refused, and never offered for deletion. A
@@ -93,5 +95,8 @@ After W21, the user answered its six flags:
 - **W22's prompt at start, built** (2026-11-22, W25): as stage 3's patches 0010 to 0017, measured on the G6. A damaged
   database may be repaired, deleted or kept, one under another key only kept, one in the clear deleted or kept; a
   kept one's store is refused its key that session, so that nothing opens it; nothing is deleted unasked.
+- **W22's first flag, what a page's tag says** (2026-11-26, W28): that the page is one sealed under the key and changed
+  in nothing since, not where it belongs nor that it is the newest copy of it; page 1's first 32 bytes are under no
+  tag.
 
 <!-- /amendments -->

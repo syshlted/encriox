@@ -233,21 +233,27 @@ sources are there, and are not repeated here:
 
 ## Bugs
 
-Found by an audit of the series on 2026-11-26, read in the code and not seen on a phone:
+Found by an audit of the series on 2026-11-26, read in the code and not seen on a phone, and the first by fixing
+the rest. **All five fixed 2026-11-26 (W28).**
 
-- **S2 — A sealed database whose header is damaged is asked about as stored unencrypted**, and offered for deletion.
+- ~~**S2 — The series has not built since 2026-11-25**: the rename changed a comment in libsqlite3-sys's `build.rs`,
+  and not the file's checksum in its `.cargo-checksum.json`, and cargo refuses the crate, from patch 0004 on.~~ Fixed:
+  the checksum as the file is, in 0004.
+- ~~**S2 — A sealed database whose header is damaged is asked about as stored unencrypted**, and offered for deletion.
   obfsvfs's `check` takes a database for one in the clear when its first bytes do not say 8 KiB pages and 32
   reserved bytes, before it looks at its pages, every one of which carries its key's check: a byte changed in the
-  header of a sealed `places.sqlite` is answered *in the clear*, and the user is offered *Delete* for their history.
-- **S3 — A repair stopped between its two last steps loses what the damaged database's log held**, and the next repair
+  header of a sealed `places.sqlite` is answered *in the clear*, and the user is offered *Delete* for their history.~~
+  Fixed: *damaged* where a page carries the key's check, in 0005. It is not repaired (W28, flag 2).
+- ~~**S3 — A repair stopped between its two last steps loses what the damaged database's log held**, and the next repair
   throws its copy away. `repair` deletes the damaged database's log, then moves the copy into place: stopped between,
   the copy is left whole as `.repair` and the damaged database without its log, and the next repair begins by
-  deleting `.repair`.
-- **S4 — W22 says each page's GCM tag says the file is whole**; it says a page is the one sealed under the key, not
+  deleting `.repair`.~~ Fixed: the whole copy is named `.repaired` first, and the next check or repair finishes it,
+  in 0005.
+- ~~**S4 — W22 says each page's GCM tag says the file is whole**; it says a page is the one sealed under the key, not
   where it belongs nor that it is the newest copy, and W21's flags do not say so: a page put back from an older copy
-  of the file opens.
-- **S4 — `scripts/build` builds whatever the checkout holds**, not `patches/`: a series changed since the checkout was
-  made, or a change in the checkout not written out, is built without a word.
+  of the file opens.~~ Fixed: W22 amended, and the limit recorded (W28, flag 4).
+- ~~**S4 — `scripts/build` builds whatever the checkout holds**, not `patches/`: a series changed since the checkout was
+  made, or a change in the checkout not written out, is built without a word.~~ Fixed: it warns.
 
 - ~~**S1 — A lock in the 5 seconds after a page first writes local storage loses what it wrote** (W15).~~ **Not seen
   again, 2026-11-20 (W20)**: three runs with the lock at most 1.5 s after the write kept it, so the 5 seconds are not

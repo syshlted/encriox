@@ -19,6 +19,12 @@ firefox=$(cd "${1:?usage: build <firefox checkout>}" && pwd)
 
 git -C "$firefox" merge-base --is-ancestor "$FIREFOX_COMMIT" HEAD 2>/dev/null ||
     { echo "build: $firefox is not built on $FIREFOX_TAG, $FIREFOX_COMMIT (firefox-release)" >&2; exit 1; }
+# What is built should be this series: a warning, not a refusal, as each prefix of it is built in turn (W26).
+set -- "$here"/../patches/*.patch
+series=$([ ! -e "$1" ] || cat "$@" | git -C "$firefox" patch-id --stable | cut -d' ' -f1)
+checkout=$(git -C "$firefox" format-patch --stdout "$FIREFOX_COMMIT..HEAD" | git -C "$firefox" patch-id --stable | cut -d' ' -f1)
+[ "$series" = "$checkout" ] && git -C "$firefox" diff --quiet HEAD ||
+    echo "build: warning: $firefox holds a series or a change that is not patches/ as it is, and builds it" >&2
 
 export MOZCONFIG="$here/mozconfig"
 export MOZBUILD_STATE_PATH="${MOZBUILD_STATE_PATH:-$(dirname "$firefox")/mozbuild}"

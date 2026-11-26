@@ -4,6 +4,16 @@ What happened, newest first. Why is in `docs/decisions/`, and what is next is in
 
 ## Unreleased
 
+### The series builds again, and the audit's fixes (2026-11-26)
+
+An audit of the series found four bugs, and fixing them a fifth (W28). The series had not built since the rename of
+2026-11-25, which changed a comment in a vendored crate's file and not its checksum, so cargo refused the crate from
+patch 0004 on: the checksum is right again. A sealed database whose header is damaged is now asked about as damaged,
+never as stored unencrypted, which the prompt offers for deletion. A repair stopped once its copy is whole is finished
+at the next check, where before the next repair began again from a database that had lost its log. W22 no longer says
+a page's tag proves more than it does. And `scripts/build` warns when the checkout is not the series in `patches/`.
+obfsvfs's 25 host tests pass, and every prefix of the series builds.
+
 ### The S24's swap reaches its storage, under a key of the boot's (2026-11-26)
 
 Read over adb, with nothing on the S24's screen touched (W29): its RAM Plus writes zram's idle pages back to its flash,
