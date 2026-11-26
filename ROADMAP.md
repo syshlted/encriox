@@ -137,9 +137,13 @@ sources are there, and are not repeated here:
    - **A foreground service while the browser holds the vault's keys, and a close after five minutes in the
      background** (W27): in the spike, on stage 3's series, measured on the S24 with `check-frozen`, a lock in the
      background closing the browser at once, then carried with the spikes' patches that are encriox's. S.
-   - **Whether a phone writes swapped memory to its storage** (W27): Samsung's RAM Plus can back swap with the
+   - ~~**Whether a phone writes swapped memory to its storage** (W27): Samsung's RAM Plus can back swap with the
      phone's storage, and the S24 had compacted the frozen browser's memory and put 31 MB of encri's in swap. Read the
-     S24's swap and zram setup; it bears on every key in memory, encri's own among them, so encri is told. S.
+     S24's swap and zram setup; it bears on every key in memory, encri's own among them, so encri is told. S.~~
+     **Read 2026-11-26 (W29)**: the S24 writes zram's idle pages back to its flash, 311 MiB in a day and a half, into
+     a file under `/data/per_boot`, which is encrypted under a key that lasts one boot (inferred from its init
+     scripts; the file's path needs root). Swap gives a key in memory no reader that memory did not; encri is told
+     (`open-questions.md`).
    - ~~**History and bookmarks on in encriox's menus**, which W17 had off, and Fenix's history delegate set, S; and the
      stage 3 patches carried into encriox's series with the in-tree build in its mozconfig, S.~~ **Done 2026-11-23
      (W26)**, with the layout below first, which the series needed: W17's history and bookmarks off was never built,

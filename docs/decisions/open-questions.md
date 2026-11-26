@@ -104,8 +104,11 @@ The first four were the study's *Open questions*, moved here when W1 was recorde
   S24 does it too (W27): its low-memory killer ended encri frozen in the background with the browser, 4 minutes after
   both were frozen. Once encriox keeps a foreground service while it holds the keys, encri, bound by it, is not frozen
   or ended in the background either, and the vault stays open until a lock: whether it should lock after a time of its
-  own is then encri's question. And whether the S24's swap reaches its storage, which bears on encri's key in memory,
-  is to be read.
+  own is then encri's question. ~~And whether the S24's swap reaches its storage, which bears on encri's key in memory,
+  is to be read.~~ **It does (W29)**: the S24 writes zram's idle pages back to its flash, encri's among them, into a
+  file under `/data/per_boot`, encrypted under a key that lasts one boot, so swap gives encri's key in memory no reader
+  that memory did not. A phone whose writeback file outlives the boot, another maker's or an older Android's, is
+  unread.
 - ~~**A key-encryption key from the vault without a Gecko build.**~~ No (W14): an extension runs only once Gecko is up,
   after the profile's databases have opened, and at 160 SQLite and the HTTP cache ask for their keys under their own
   LocalKeys by name, so keys moved under a password KEK cannot be found. Stage 2's Gecko takes the secret at startup

@@ -4,6 +4,14 @@ What happened, newest first. Why is in `docs/decisions/`, and what is next is in
 
 ## Unreleased
 
+### The S24's swap reaches its storage, under a key of the boot's (2026-11-26)
+
+Read over adb, with nothing on the S24's screen touched (W29): its RAM Plus writes zram's idle pages back to its flash,
+311 MiB in a day and a half, into a file the phone's init scripts put under `/data/per_boot`, which is encrypted under
+a key made for each boot and never stored. So a key in memory, encri's or the browser's, can reach the S24's flash,
+but under a key gone at the next reboot: swap gives it no reader that memory did not. The file's own path needs root,
+and was not read. encri is told (`open-questions.md`).
+
 ### Pushed (2026-11-26)
 
 On the user's word, this repository's history is on its public remote, `syshlted/encriox`, as `master`, every commit
