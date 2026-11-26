@@ -112,46 +112,7 @@ awaitencri() {
     fail "encri's screen did not come up within $1s; in front: $(resumed)"
 }
 
-# The centre of the first node of encri's screen whose text is $1, from a dump of the screen.
-centre() {
-    $adb shell uiautomator dump /sdcard/encriox-ui.xml >/dev/null
-    $adb exec-out cat /sdcard/encriox-ui.xml | python3 -I -c '
-import re, sys
-want = sys.argv[1]
-for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
-    a = dict(re.findall(r"([\w-]+)=\"([^\"]*)\"", node))
-    if a.get("package") == "com.systemhalted.encri" and a.get("text", "").upper() == want.upper():
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", a["bounds"]))
-        print((x1 + x2) // 2, (y1 + y2) // 2)
-        break
-' "$1"
-}
-
-# Types into encri's unlock the passphrase on file, or with `wrong`, one that is not, and presses its button. The
-# passphrase goes to the phone's shell quoted, and `input text` takes %s for a space.
-unlock() {
-    field=$(centre Passphrase)
-    [ -n "$field" ] || fail "encri's screen has no passphrase field"
-    $adb shell input tap $field
-    if [ "${1:-}" = wrong ]; then
-        $adb shell input text "not-the-passphrase"
-    else
-        # Quoted once more for the phone's shell, where an unquoted # would end the line.
-        secret=$(python3 -I -c '
-import shlex, sys
-for line in open(sys.argv[1]):
-    if line.startswith(sys.argv[2] + "="):
-        print(shlex.quote(line.rstrip("\n").split("=", 1)[1].replace(" ", "%s")))
-' "$passphrases" "$serial")
-        $adb shell input text "$secret"
-        secret=
-    fi
-    # The keyboard may cover the button: Back hides it, and only while it is shown.
-    $adb shell dumpsys input_method | grep -q 'mInputShown=true' && $adb shell input keyevent KEYCODE_BACK
-    button=$(centre "Unlock with passphrase")
-    [ -n "$button" ] || fail "encri's screen has no unlock button"
-    $adb shell input tap $button
-}
+. "$(dirname "$0")/encri-screen"
 
 # Locks the vault through the gate, as encri's own Lock does, in a session whose Gecko holds its keys, and waits up to
 # 30 seconds for the browser to close: every process of the session that held its pages or its keys gone, the app's

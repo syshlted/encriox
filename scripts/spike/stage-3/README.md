@@ -31,6 +31,9 @@ Its patches:
   brings up a question from the browser's activity in front, and the store waits for the answer. Damaged, it may be
   repaired, deleted or kept; under another key, only kept; in the clear, deleted or kept. A kept one is not opened that
   session.
+- while the spike holds the vault's keys it keeps a foreground service of its own, `EncriHoldService`, so that
+  Android 14 and later never freeze it then and a lock closes it at once, with a notification whose Lock button locks
+  the vault; and after five minutes with no window of its in front it closes as at a lock (W27; `EncriHold`).
 
 ## Building
 

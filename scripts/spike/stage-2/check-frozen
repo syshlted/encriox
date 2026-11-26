@@ -8,6 +8,8 @@
 #   scripts/spike/stage-2/check-frozen <adb serial> before
 #   scripts/spike/stage-2/check-frozen <adb serial> after <marker> <since>
 #   scripts/spike/stage-2/check-frozen <adb serial> read <marker>
+#   scripts/spike/stage-2/check-frozen <adb serial> hold
+#   scripts/spike/stage-2/check-frozen <adb serial> holdlock
 #
 # `before`: a fresh start, as stage 3's check-sealed makes one, Gecko's profile and the stores' three databases
 # deleted; the vault opened to the spike, through encri's unlock if it is locked; a page's stores written in a normal
@@ -22,7 +24,15 @@
 # through encri's unlock, and the page's stores read back.
 #
 # `read`: that read-back alone, for an `after` whose unlock was not typed in time. Each step waits UNLOCK_WAIT seconds
-# for the owner to type the passphrase, 600 by default.
+# for the owner to type the passphrase, 600 by default, or types the one on file for the phone, in PASSPHRASES,
+# ~/.config/encri-images/test-vaults by default, where there is one: a test phone's.
+#
+# `hold` and `holdlock`, for a build that keeps a foreground service while it holds the vault's keys and closes after
+# five minutes in the background (W27): `before`'s start and page, the service's notification looked for, then the
+# home screen. `hold` follows the browser's processes for HOLD_WAIT seconds, 360 by default, which must never be
+# frozen, and the close five minutes after the home screen, then reads the page's stores back, the vault still open.
+# `holdlock` waits instead for the phone's owner to tap Lock in the browser's notification, which locks the vault, and
+# times the close from the tap; then reads the stores back, through encri's unlock.
 #
 # It captures nothing of the phone's screen, and keeps nothing of the phone's log but the lines that name the browser
 # or encri, the app's own, and in `after` those of the browser's process: the rest never reaches this machine's disk.
@@ -34,12 +44,13 @@ export LC_ALL=C
 
 here=$(cd "$(dirname "$0")" && pwd)
 stage1=$(cd "$here/../stage-1" && pwd)
-usage="usage: check-frozen <adb serial> before | after <marker> <since> | read <marker>"
+usage="usage: check-frozen <adb serial> before | after <marker> <since> | read <marker> | hold | holdlock"
 serial=${1:?$usage}
 step=${2:?$usage}
 package=com.systemhalted.encri.browser.spike
 encri=com.systemhalted.encri
 adb="${ADB:-$HOME/Android/Sdk/platform-tools/adb} -s $serial"
+passphrases=${PASSPHRASES:-$HOME/.config/encri-images/test-vaults}
 port=8648
 work=$(mktemp -d)
 server=
@@ -50,6 +61,8 @@ fail() {
     echo "check-frozen: $*" >&2
     exit 1
 }
+
+. "$here/encri-screen"
 
 # The phone's clock, which its log is timed by, to the millisecond, as logcat's -T takes it.
 phonenow() { $adb shell date +%s.%N | tr -d '\r' | sed 's/\(\.[0-9][0-9][0-9]\).*/\1/'; }
@@ -118,7 +131,19 @@ wake() {
 openvault() {
     wake
     gate --ez list true
-    echo "  the vault opened to the spike: if encri asks for its passphrase, its owner types it"
+    if grep -q "^$serial=" "$passphrases" 2>/dev/null; then
+        for _ in $(seq 60); do
+            applog "$from" | grep -qE '^gate (open|still locked|not authorized|refused)' && break
+            if [ "$(front)" = encri ] && [ -n "$(centre Passphrase)" ]; then
+                echo "  encri asked for the vault's passphrase: the one on file typed"
+                unlock
+                break
+            fi
+            sleep 1
+        done
+    else
+        echo "  the vault opened to the spike: if encri asks for its passphrase, its owner types it"
+    fi
     awaitlog "^gate (open|still locked|not authorized|refused)" "${UNLOCK_WAIT:-600}" "$from"
     applog "$from" | grep -q '^gate open$' ||
         fail "the vault did not open to the spike: $(applog "$from" | grep '^gate ' | tail -1)"
@@ -202,36 +227,80 @@ page() {
     grep '^report' "$work/served" | sed 's/^report /    /'
 }
 
-case $step in
-    before)
-        [ $# -eq 2 ] || fail "$usage"
-        echo "== $serial: before. A fresh start, the vault opened to the spike, and a page's stores written"
+# `before`'s start: a fresh profile and stores, the vault opened to the spike, and a page's stores written in a normal
+# tab, with its minute in front; the page's marker in $marker.
+# The gate's answers wait a minute: on the S24 a gate started as the vault's key came took 32 seconds (W31).
+written() {
         "$here/fresh-profile" "$serial" >/dev/null
         $adb shell "run-as $package sh -c 'rm -f files/places.sqlite* databases/logins2.sqlite* databases/autofill.sqlite*'"
         record "$(phonenow)"
         openvault
         # Gecko given its secret, the stores sealed, and the tabs normal, whatever an earlier run left.
         gate --es kek give
-        awaitlog "kek withheld=false" 30 "$from"
+        awaitlog "kek withheld=false" 60 "$from"
         $adb shell am force-stop $package
         gate --es sealing on
-        awaitlog "sealing unsealed=false" 30 "$from"
+        awaitlog "sealing unsealed=false" 60 "$from"
         $adb shell am force-stop $package
         gate --es private false
-        awaitlog "^gate private=false" 30 "$from"
+        awaitlog "^gate private=false" 60 "$from"
         $adb shell am force-stop $package
         marker="ENCRIOX$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
         page / "$marker" 8
         [ "$reported" -ge 8 ] || fail "the page's stores did not all report"
         sleep "${SETTLE:-60}"
+}
 
-        echo "== the home screen, and the time until Android freezes each of the browser's processes"
+# The home screen, from the browser in front: its time by the phone's clock in $home.
+gohome() {
         # Anything over the browser, an alarm's screen say, sends it to the background before the home screen does.
         [ "$(front)" = "the browser" ] ||
-            fail "the browser was not in front at the end of its minute, so its freeze would not be timed from the home screen"
+            fail "the browser was not in front at the end of its minute, so its time in the background would not run from the home screen"
         procs > "$work/procs"
         echo "  before the home screen: $(states "$work/procs")"
         home=$($adb shell 'date +%s.%N; input keyevent KEYCODE_HOME' | head -1 | tr -d '\r' | cut -c1-14)
+}
+
+# Follows the browser's processes until the session's are gone, for up to $1 seconds, from $home: each change, and
+# whether any was frozen. The time they went in $gone.
+untilgone() {
+        session=$(grep -v ' crashhelper' "$work/procs" | cut -d' ' -f1)
+        last=$(states "$work/procs")
+        everfrozen=no
+        gone=
+        for _ in $(seq "$1"); do
+            procs > "$work/procs"
+            now=$(phonenow)
+            state=$(states "$work/procs")
+            [ "$state" = "$last" ] || echo "  $(between "$home" "$now")s: ${state:-none}"
+            last=$state
+            ! grep -q ' true$' "$work/procs" || everfrozen=yes
+            cut -d' ' -f1 "$work/procs" > "$work/pids"
+            if ! printf '%s\n' "$session" | grep -Fqx -f "$work/pids"; then
+                gone=$now
+                break
+            fi
+            sleep 1
+        done
+}
+
+# The service's notification, by what Android lists of the browser's own services and notifications alone.
+notified() {
+        $adb shell dumpsys activity services $package | grep -q 'EncriHoldService' ||
+            fail "the browser keeps no EncriHoldService"
+        echo "  its service: $($adb shell dumpsys activity services $package | grep -m1 -oE 'isForeground=(true|false)' || echo 'isForeground unknown')"
+        # The phone's own grep, which takes no \| : nothing of another app's notifications leaves it.
+        echo "  its notification: $($adb shell "dumpsys notification | grep -c 'StatusBarNotification(pkg=$package .*channel=encriox_hold'" | tr -d '\r') listed"
+}
+
+case $step in
+    before)
+        [ $# -eq 2 ] || fail "$usage"
+        echo "== $serial: before. A fresh start, the vault opened to the spike, and a page's stores written"
+        written
+
+        echo "== the home screen, and the time until Android freezes each of the browser's processes"
+        gohome
         last=$(states "$work/procs")
         frozen=
         for i in $(seq "${FREEZE_WAIT:-900}"); do
@@ -323,6 +392,33 @@ case $step in
         [ $# -eq 3 ] || fail "$usage"
         record "$(phonenow)"
         readback "$3"
+        ;;
+
+    hold | holdlock)
+        [ $# -eq 2 ] || fail "$usage"
+        echo "== $serial: $step. A fresh start, the vault opened to the spike, and a page's stores written"
+        written
+        notified
+        echo "== the home screen"
+        gohome
+        if [ "$step" = hold ]; then
+            echo "== the browser in the background, followed for up to ${HOLD_WAIT:-360}s: never frozen, and closed after five minutes"
+            untilgone "${HOLD_WAIT:-360}"
+        else
+            echo "== now: its owner taps Lock in the browser's notification, within five minutes"
+            awaitlog "^hold: Lock tapped" 300 "$from"
+            untilgone 60
+        fi
+        echo "  frozen at any time: $everfrozen"
+        if [ -n "$gone" ]; then
+            echo "  the session's processes gone $(between "$home" "$gone")s after the home screen"
+        else
+            echo "  WRONG: the session's processes still there"
+        fi
+        echo "  by the phone's log, from the home screen:"
+        timeline "$home"
+        echo "  in front: $(front); in the recent apps: $(recents)"
+        readback "$marker"
         ;;
 
     *) fail "$usage" ;;

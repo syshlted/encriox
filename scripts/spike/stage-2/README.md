@@ -96,6 +96,12 @@ starts Gecko with the profile's keys locked, or makes a profile in the clear.
   launcher entry and times what follows by the phone's log, then opens the vault again through encri's unlock, which
   the owner types, and reads the page back. It captures nothing of the screen, and keeps of the log only the lines
   that name the browser or encri.
+- `check-frozen <serial> hold`, and `holdlock`: for stage 3's build from its patch 0019, which keeps a foreground
+  service while it holds the vault's keys (W27). Each writes a page's stores as `before` does, looks for the service
+  and its notification, and goes to the home screen; `hold` then follows the browser's processes, which must never be
+  frozen, until it closes five minutes later, and reads the page back; `holdlock` waits for the owner to tap Lock in
+  the browser's notification, and times the close from the tap. It types the passphrase on file where there is one,
+  a test phone's (`encri-screen`, which `check-unlock` shares), and otherwise waits for the owner.
 - `check-obfsvfs <serial>`: the third round (W16), in two parts (its header). Gecko's SQLite, plain and through
   obfsvfs, timed by the gate's `--ei sqlbench <rows> --ei rounds <n>`; then IndexedDB, as a site uses it, on a page
   from `../stage-1/serve`'s `/idb`, on fresh profiles of stage 2's build, `APK`, and of `PLAIN_APK`, a build of the

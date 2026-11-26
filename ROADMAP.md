@@ -134,9 +134,13 @@ sources are there, and are not repeated here:
      decided 2026-11-25 (W27)**: frozen 71 s after the home screen, the S24's browser kept every key through a lock
      until it was opened, 3½ minutes later, then closed in a third of a second and kept what its page wrote. The user
      chose a foreground service while it holds the keys, and a close after five minutes in the background.
-   - **A foreground service while the browser holds the vault's keys, and a close after five minutes in the
+   - ~~**A foreground service while the browser holds the vault's keys, and a close after five minutes in the
      background** (W27): in the spike, on stage 3's series, measured on the S24 with `check-frozen`, a lock in the
-     background closing the browser at once, then carried with the spikes' patches that are encriox's. S.
+     background closing the browser at once, then carried with the spikes' patches that are encriox's. S.~~ **Built
+     and measured 2026-11-26 (W31)**, stage 3's 0019: on the S24 not frozen in the background, and closed 300 s after
+     it went there, twice; on the G6 too, the page read back. Its first run found the service refused where the
+     vault's key came in the background, which 0020 fixes by starting it from the first window. Owed: 0020 built and
+     run, and a tap on the notification's Lock, measured.
    - ~~**Whether a phone writes swapped memory to its storage** (W27): Samsung's RAM Plus can back swap with the
      phone's storage, and the S24 had compacted the frozen browser's memory and put 31 MB of encri's in swap. Read the
      S24's swap and zram setup; it bears on every key in memory, encri's own among them, so encri is told. S.~~

@@ -4,6 +4,15 @@ What happened, newest first. Why is in `docs/decisions/`, and what is next is in
 
 ## Unreleased
 
+### The foreground service, measured (2026-11-26)
+
+The spike keeps a foreground service while it holds the vault's keys, and closes after five minutes in the background
+(W27, W31). On the S24 it was never frozen in the background, and closed 300 seconds after it went there, twice; on the
+G6 too, and the page it had loaded read back whole. Its first run found that Android refuses the service when the
+vault's key comes while the browser is not in front, as it is while encri's unlock is: the service now starts from the
+browser's first window, and a browser holding the keys in the background without it closes at once. That fix is not
+built yet, and the notification's Lock button is not measured yet.
+
 ### The series builds again, and the audit's fixes (2026-11-26)
 
 An audit of the series found four bugs, and fixing them a fifth (W28). The series had not built since the rename of

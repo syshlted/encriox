@@ -232,6 +232,12 @@ and asks the user at start about one that does not open (W25). encriox's own ser
 - **Fenix asks to be the default browser** after 4 cold starts, through Android's role dialog over its page, at most 3
   times, 14 days apart (Nimbus's `default-browser-prompt`): a fresh profile's starts reach 4, and the dialog sends the
   browser to the background. On the owner's phone, the owner cancels it (W27).
+- **Android refuses a foreground service started from the background**, `ForegroundServiceStartNotAllowedException`:
+  stage 3's 0019 started its service when the vault's key came, which can be while encri's unlock is in front or
+  before a gate's window, and on the S24 it was refused. 0020 starts it from the first window (W31).
+- **The spike is "Firefox Fenix" in the recent apps**, Fenix's debug build's name: its owner closed it there taking
+  it for another browser, mid-check (W31).
+- **The phone's grep takes no `\|`**: a count through `adb shell` with one came back 0 (W31).
 - **Under zsh, `$adb` holding `adb -s <serial>` is one word**, and the command is not found: a loop waiting on it
   waits for good. Scripts run under `sh`; at the prompt, write `${=adb}`.
 - **The spike's private setting outlives a script**: `check-plaintext normal` leaves it off, and `check-unlock`
@@ -324,6 +330,10 @@ and asks the user at start about one that does not open (W25). encriox's own ser
 - **Stage 2's first Gecko build took 76 minutes**, 69 of them `mach build` at 86% of 8 cores, and a change to one pref
   8½. Its objdir holds 11 GB and its mach state 6.6 GB, on the drive for large builds; the checkout's clone took 14
   minutes, for 5.9 GB (W13).
+- **The foreground service keeps the browser from being frozen, and it closes after five minutes** (W31, stage 3's
+  0019, `check-frozen hold`): on the S24 none of its processes frozen in five minutes in the background, and the
+  close 300.05 s and 300.01 s after it went there, every process of the session but Gecko's crash helper gone in
+  0.35 s; on the G6 300.01 s, and the page's six stores read back. Its Lock button is unmeasured.
 - **A browser Android has frozen keeps its keys through a lock** (W27, `check-frozen`): on the S24, frozen 71 s after
   the home screen, it said nothing for 3½ minutes after encri's end locked the vault, every process there; opened, it
   was unfrozen in 0.09 s, closed at 0.33 s, gone by 1.1 s, and its page's six stores read back.
@@ -351,6 +361,7 @@ and asks the user at start about one that does not open (W25). encriox's own ser
 | W24 | A check of its key in each sealed page: a wrong key refused, a damaged page damage, a torn log ended |
 | W25 | A sealed database that does not open is asked about at start: repaired, deleted or kept, never unasked |
 | W27 | A frozen browser keeps its keys through a lock until opened: a foreground service, and a close after 5 minutes |
+| W31 | The foreground service measured: not frozen, closed after five minutes; started from the first window since 0020 |
 | encri-api L11, L12 | `write` saves only a finished writer; a writer's failure is told encri's reason |
 | encri D120, D145 | A grant is keyed on the package for good |
 
