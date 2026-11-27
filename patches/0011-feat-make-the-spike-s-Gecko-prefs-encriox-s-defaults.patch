@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 20:33:42 +0000
+Subject: [PATCH] feat: make the spike's Gecko prefs encriox's defaults
+
+What the spikes set through a config file that only a debuggable build
+reads (encriox W4, W5) becomes GeckoView's own defaults, in
+geckoview-prefs.js (W17): Lockstore's switches for the HTTP cache and
+site storage, which with SQLite's keep the profile's stores encrypted
+(W12, W13); a private tab's media cached in memory; and no login offered
+for saving from a private tab, whose origin and times the logins'
+database keeps as plain columns of application-services' schema.
+
+The stage 2 spike's geckoview-config.yaml, as defaults.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mobile/android/app/geckoview-prefs.js | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/mobile/android/app/geckoview-prefs.js b/mobile/android/app/geckoview-prefs.js
+index 3cf841dd1b..cdd091a03a 100644
+--- a/mobile/android/app/geckoview-prefs.js
++++ b/mobile/android/app/geckoview-prefs.js
+@@ -387,3 +387,13 @@ pref("xpinstall.whitelist.fileRequest", false);
+ pref("browser.ipProtection.enabled", true);
+ pref("browser.ipProtection.guardian.endpoint", "https://vpn.mozilla.org/");
+ pref("toolkit.ipProtection.android.authProvider", "fxa");
++
++// encriox's own defaults (encriox W17), which no config file sets: Lockstore's
++// switches for the HTTP cache and for site storage, which with SQLite's
++// (StaticPrefList.yaml) keep the profile's stores encrypted; a private tab's
++// media cached in memory, never on disk; and no login offered for saving from a
++// private tab, whose origin the logins' database would keep.
++pref("browser.cache.disk.encryption.enabled", true);
++pref("dom.quotaManager.encryption.enabled", true);
++pref("browser.privatebrowsing.forceMediaMemoryCache", true);
++pref("signon.privateBrowsingCapture.enabled", false);
+-- 
+2.47.3
+

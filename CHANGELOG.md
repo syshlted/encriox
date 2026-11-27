@@ -4,6 +4,18 @@ What happened, newest first. Why is in `docs/decisions/`, and what is next is in
 
 ## Unreleased
 
+### encriox's series on Firefox 161.0, with the spikes' patches that are its own (2026-11-27)
+
+The series moved onto Firefox 161.0, its seven patches applying unchanged (W30), and grew to nineteen: Fenix's
+release type is encriox's own, `com.systemhalted.encriox`, with `.debug` beside it; Gecko's prefs are the build's
+defaults, SQLite encryption among them; and the spikes' patches that are encriox's are carried, without the spikes'
+gate: QuotaManager's fix, the profile's keys under a secret from the vault, encri-api's client from source, the key in
+the vault as `.encriox.key`, the unlock at start, the close at a lock and the foreground service, the logins' and
+cards' keys sealed, the stores' database keys and the prompt at start, downloads into the vault, and private
+thumbnails in memory. The browser is named encriox, though its icons are still Firefox's. Every prefix builds; on the
+G6, encriox debug opened through encri's consent and made its three databases sealed. Five bugs are drafted for
+Mozilla on branches of this repository, `upstream/*`, none filed.
+
 ### The foreground service, measured (2026-11-26)
 
 The spike keeps a foreground service while it holds the vault's keys, and closes after five minutes in the background

@@ -36,7 +36,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
  create mode 100644 third_party/application-services/components/support/sql/src/recover/sqlite3recover.h
 
 diff --git a/Cargo.lock b/Cargo.lock
-index c0a12ff034..ceb12a7bcc 100644
+index 4ea03b4058..5e6f3ef6fc 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -7816,10 +7816,12 @@ dependencies = [

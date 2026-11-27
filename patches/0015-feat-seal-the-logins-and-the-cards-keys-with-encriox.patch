@@ -1,0 +1,471 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 20:40:38 +0000
+Subject: [PATCH] feat: seal the logins' and the cards' keys with encriox's own
+ key
+
+Android Components kept the logins' and autofill's keys in
+SecureAbove22Preferences, which Fenix stores in plaintext. Its
+interface, KeyValuePreferences, is public, and both stores take any
+implementation: encriox's, EncriKeyPreferences, seals each value with
+AES-256-GCM under the browser's own key in the vault, with a fresh
+nonce and the value's name as associated data (encriox W6). Such a
+store cannot be read before the vault is open, so the interface gains
+awaitReady(), which both key managers wait on before asking for a key;
+a store that answered "nothing" instead would be taken for a lost key,
+and the old key's logins wiped. Only a value the vault's key cannot
+open is answered as gone. Fenix's unused secure preferences go.
+
+After a key loss, the stores waited on themselves for good: the
+recovery wiped the logins, or scrubbed the cards, through
+getStorage(), which awaits the deferred that was recovering, and so
+did the logins' wipe for a new key over an existing database. Each
+store now wipes or scrubs the connection it has just made.
+
+The stage 1 spike's patches 0015, 0017, 0018 and 0019, as one, on the
+series' database keys (0003). Mozilla is to be asked about 0018's fix
+(upstream/ac-stores-wait-on-themselves).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../dataprotect/SecureAbove22Preferences.kt   |  14 ++-
+ .../AutofillCreditCardsAddressesStorage.kt    |  18 ++-
+ .../service/sync/autofill/AutofillCrypto.kt   |  15 ++-
+ .../service/sync/logins/LoginsCrypto.kt       |  19 +--
+ .../sync/logins/SyncableLoginsStorage.kt      |  28 +++--
+ .../java/org/mozilla/fenix/components/Core.kt |  25 +---
+ .../fenix/encri/EncriKeyPreferences.kt        | 115 ++++++++++++++++++
+ 7 files changed, 194 insertions(+), 40 deletions(-)
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKeyPreferences.kt
+
+diff --git a/mobile/android/android-components/components/lib/dataprotect/src/main/java/mozilla/components/lib/dataprotect/SecureAbove22Preferences.kt b/mobile/android/android-components/components/lib/dataprotect/src/main/java/mozilla/components/lib/dataprotect/SecureAbove22Preferences.kt
+index 73e6995bb1..58a22f70a8 100644
+--- a/mobile/android/android-components/components/lib/dataprotect/src/main/java/mozilla/components/lib/dataprotect/SecureAbove22Preferences.kt
++++ b/mobile/android/android-components/components/lib/dataprotect/src/main/java/mozilla/components/lib/dataprotect/SecureAbove22Preferences.kt
+@@ -14,7 +14,19 @@ import java.security.GeneralSecurityException
+ import mozilla.components.concept.base.crash.CrashReporting
+ import mozilla.components.support.base.log.logger.Logger
+ 
+-private interface KeyValuePreferences {
++/**
++ * A store of key material, such as [SecureAbove22Preferences]. An app can keep the logins' and autofill's keys in one
++ * of its own.
++ */
++interface KeyValuePreferences {
++    /**
++     * Waits until the store can be read and written. One that keeps its values on the device can be at once, which is
++     * the default; one whose values are sealed with a key that comes later, such as from a vault the user unlocks,
++     * waits for that key. A store that cannot be read yet must wait here rather than answer that it holds nothing: a
++     * key manager that is told its key is gone makes a new one, and what the old one sealed is lost.
++     */
++    suspend fun awaitReady() = Unit
++
+     /**
+      * Retrieves all key/value pairs present in the store.
+      *
+diff --git a/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCreditCardsAddressesStorage.kt b/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCreditCardsAddressesStorage.kt
+index ca1705e6d2..93a0471c3b 100644
+--- a/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCreditCardsAddressesStorage.kt
++++ b/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCreditCardsAddressesStorage.kt
+@@ -25,12 +25,14 @@ import mozilla.appservices.autofill.createSealedAutofillStoreWithStaticKeyManage
+ import mozilla.components.concept.storage.Address
+ import mozilla.components.concept.storage.CreditCard
+ import mozilla.components.concept.storage.CreditCardsAddressesStorage
++import mozilla.components.concept.storage.KeyGenerationReason
+ import mozilla.components.concept.storage.NewCreditCardFields
+ import mozilla.components.concept.storage.UpdatableAddressFields
+ import mozilla.components.concept.storage.UpdatableCreditCardFields
+ import mozilla.components.concept.storage.constraints
+ import mozilla.components.concept.storage.periodicStorageWorkRequest
+ import mozilla.components.concept.sync.SyncableStore
++import mozilla.components.lib.dataprotect.KeyValuePreferences
+ import mozilla.components.lib.dataprotect.SecureAbove22Preferences
+ import mozilla.components.support.base.log.logger.Logger
+ import mozilla.components.support.utils.logElapsedTime
+@@ -41,7 +43,8 @@ const val AUTOFILL_DB_NAME = "autofill.sqlite"
+  * An implementation of [CreditCardsAddressesStorage] backed by the application-services' `autofill` library.
+  *
+  * @param context A [Context] used for disk access.
+- * @param securePrefs A [SecureAbove22Preferences] wrapped in [Lazy] to avoid eager instantiation. Used for storing
++ * @param securePrefs A [KeyValuePreferences], such as [SecureAbove22Preferences], wrapped in [Lazy] to avoid eager
++ *   instantiation. Used for storing
+  *   encryption key material.
+  * @param databaseKey Where the key the database is sealed with comes from, 32 bytes, for an app that keeps every
+  *   field of its cards and addresses sealed, or null to keep the database in the clear. It is asked, and waited for,
+@@ -49,7 +52,7 @@ const val AUTOFILL_DB_NAME = "autofill.sqlite"
+  */
+ class AutofillCreditCardsAddressesStorage(
+     private val context: Context,
+-    securePrefs: Lazy<SecureAbove22Preferences>,
++    securePrefs: Lazy<KeyValuePreferences>,
+     private val databaseKey: (suspend () -> ByteArray)? = null,
+ ) : CreditCardsAddressesStorage, SyncableStore, AutoCloseable {
+     private val logger = Logger("AutofillCCAddressesStorage")
+@@ -74,12 +77,23 @@ class AutofillCreditCardsAddressesStorage(
+             } finally {
+                 sealedWith?.fill(0)
+             }
++            // A new key can't decrypt what an old one sealed, so after a key loss the encrypted fields are scrubbed,
++            // which AutofillCrypto.recoverFromKeyLoss leaves to this. On the connection itself: through getStorage(),
++            // the scrub would wait for this very block, and so would every autofill call after it, for good.
++            if (managedKey.wasGenerated is KeyGenerationReason.RecoveryNeeded) {
++                AutofillStorageConnection.getStorage().scrubEncryptedData()
++            }
+             AutofillStorageConnection
+         }
+     }
+ 
+     internal suspend fun getStorage(): RustAutofillStorage = conn.await().getStorage()
+ 
++    /** Scrubs the encrypted fields if the storage is open. One still opening scrubs itself, once its key was lost. */
++    internal suspend fun scrubEncryptedDataIfOpen() {
++        if (conn.isCompleted && !conn.isCancelled) scrubEncryptedData()
++    }
++
+     /** "Warms up" this storage layer by establishing the database connection. */
+     override suspend fun warmUp() =
+         withContext(coroutineContext) {
+diff --git a/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCrypto.kt b/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCrypto.kt
+index e7946f9021..f6ee08e3f6 100644
+--- a/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCrypto.kt
++++ b/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCrypto.kt
+@@ -13,6 +13,8 @@ import mozilla.appservices.db_crypto.createCanary
+ import mozilla.components.concept.storage.CreditCardCrypto
+ import mozilla.components.concept.storage.KeyGenerationReason
+ import mozilla.components.concept.storage.KeyManager
++import mozilla.components.concept.storage.ManagedKey
++import mozilla.components.lib.dataprotect.KeyValuePreferences
+ import mozilla.components.lib.dataprotect.SecureAbove22Preferences
+ 
+ /**
+@@ -20,11 +22,11 @@ import mozilla.components.lib.dataprotect.SecureAbove22Preferences
+  * rest. It also keeps track of abnormal events, such as the managed key going missing or getting corrupted.
+  *
+  * @param context [Context] used for obtaining [SharedPreferences] for managing internal prefs.
+- * @param securePrefs A [SecureAbove22Preferences] instance used for storing the managed key.
++ * @param securePrefs A [KeyValuePreferences], such as [SecureAbove22Preferences], used for storing the managed key.
+  */
+ class AutofillCrypto(
+     private val context: Context,
+-    private val securePrefs: SecureAbove22Preferences,
++    private val securePrefs: KeyValuePreferences,
+     private val storage: AutofillCreditCardsAddressesStorage,
+ ) : CreditCardCrypto, KeyManager() {
+     private val plaintextPrefs by lazy { context.getSharedPreferences(AUTOFILL_PREFS, Context.MODE_PRIVATE) }
+@@ -43,6 +45,12 @@ class AutofillCrypto(
+         }
+     }
+ 
++    // Before anything asks the store, so that a store that cannot be read yet is never taken for a key that is gone.
++    override suspend fun getOrGenerateKey(): ManagedKey {
++        securePrefs.awaitReady()
++        return super<KeyManager>.getOrGenerateKey()
++    }
++
+     override fun getStoredCanary(): String? {
+         return plaintextPrefs.getString(CANARY_PHRASE_CIPHERTEXT_KEY, null)
+     }
+@@ -64,7 +72,8 @@ class AutofillCrypto(
+     }
+ 
+     override suspend fun recoverFromKeyLoss(reason: KeyGenerationReason.RecoveryNeeded) {
+-        storage.scrubEncryptedData()
++        // Called while the storage opens, waiting for it would wait forever; it scrubs itself once open instead.
++        storage.scrubEncryptedDataIfOpen()
+     }
+ 
+     companion object {
+diff --git a/mobile/android/android-components/components/service/sync-logins/src/main/java/mozilla/components/service/sync/logins/LoginsCrypto.kt b/mobile/android/android-components/components/service/sync-logins/src/main/java/mozilla/components/service/sync/logins/LoginsCrypto.kt
+index 4bc1812437..466e7c792b 100644
+--- a/mobile/android/android-components/components/service/sync-logins/src/main/java/mozilla/components/service/sync/logins/LoginsCrypto.kt
++++ b/mobile/android/android-components/components/service/sync-logins/src/main/java/mozilla/components/service/sync/logins/LoginsCrypto.kt
+@@ -15,6 +15,8 @@ import mozilla.appservices.logins.LoginsApiException.UnexpectedLoginsApiExceptio
+ import mozilla.appservices.logins.recordKeyRegenerationEvent
+ import mozilla.components.concept.storage.KeyGenerationReason
+ import mozilla.components.concept.storage.KeyManager
++import mozilla.components.concept.storage.ManagedKey
++import mozilla.components.lib.dataprotect.KeyValuePreferences
+ import mozilla.components.lib.dataprotect.SecureAbove22Preferences
+ import mozilla.components.support.base.log.logger.Logger
+ 
+@@ -26,11 +28,11 @@ import mozilla.components.support.base.log.logger.Logger
+  * managed key going missing or getting corrupted.
+  *
+  * @param context [Context] used for obtaining [SharedPreferences] for managing internal prefs.
+- * @param securePrefs A [SecureAbove22Preferences] instance used for storing the managed key.
++ * @param securePrefs A [KeyValuePreferences], such as [SecureAbove22Preferences], used for storing the managed key.
+  */
+ class LoginsCrypto(
+     private val context: Context,
+-    private val securePrefs: SecureAbove22Preferences,
++    private val securePrefs: KeyValuePreferences,
+     private val storage: SyncableLoginsStorage,
+     private val logger: Logger = Logger("LoginsCrypto"),
+ ) : KeyManager() {
+@@ -44,11 +46,14 @@ class LoginsCrypto(
+                 is KeyGenerationReason.RecoveryNeeded.AbnormalState -> KeyRegenerationEventReason.Other
+             }
+         recordKeyRegenerationEvent(telemetryEventReason)
+-        try {
+-            storage.getStorage().wipeLocal()
+-        } catch (e: LoginsApiException) {
+-            logger.error("Failed to wipe local logins storage after key loss: ", e)
+-        }
++        // Called while the storage opens, waiting for it would wait forever; it wipes itself once open instead.
++        storage.wipeLocalIfOpen()
++    }
++
++    // Before anything asks the store, so that a store that cannot be read yet is never taken for a key that is gone.
++    override suspend fun getOrGenerateKey(): ManagedKey {
++        securePrefs.awaitReady()
++        return super.getOrGenerateKey()
+     }
+ 
+     override fun getStoredCanary(): String? {
+diff --git a/mobile/android/android-components/components/service/sync-logins/src/main/java/mozilla/components/service/sync/logins/SyncableLoginsStorage.kt b/mobile/android/android-components/components/service/sync-logins/src/main/java/mozilla/components/service/sync/logins/SyncableLoginsStorage.kt
+index 1e1bc65817..a7d86a7b2f 100644
+--- a/mobile/android/android-components/components/service/sync-logins/src/main/java/mozilla/components/service/sync/logins/SyncableLoginsStorage.kt
++++ b/mobile/android/android-components/components/service/sync-logins/src/main/java/mozilla/components/service/sync/logins/SyncableLoginsStorage.kt
+@@ -27,7 +27,7 @@ import mozilla.components.concept.storage.LoginsStorage
+ import mozilla.components.concept.storage.constraints
+ import mozilla.components.concept.storage.periodicStorageWorkRequest
+ import mozilla.components.concept.sync.SyncableStore
+-import mozilla.components.lib.dataprotect.SecureAbove22Preferences
++import mozilla.components.lib.dataprotect.KeyValuePreferences
+ import mozilla.components.support.base.log.logger.Logger
+ import mozilla.components.support.utils.logElapsedTime
+ 
+@@ -82,7 +82,7 @@ typealias InvalidKey = mozilla.appservices.logins.LoginsApiException.InvalidKey
+  */
+ class SyncableLoginsStorage(
+     private val context: Context,
+-    private val securePrefs: Lazy<SecureAbove22Preferences>,
++    private val securePrefs: Lazy<KeyValuePreferences>,
+     private val coroutineDispatcher: CoroutineDispatcher = Dispatchers.IO,
+     private val databaseKey: (suspend () -> ByteArray)? = null,
+ ) : LoginsStorage, SyncableStore, AutoCloseable {
+@@ -115,18 +115,30 @@ class SyncableLoginsStorage(
+                 } finally {
+                     sealedWith?.fill(0)
+                 }
+-            // If the path existed, but we generated a new key, then the key can't decrypt any existing
+-            // logins.  Run wipeLocal, to try to recover
+-            // (https://bugzilla.mozilla.org/show_bug.cgi?id=1970409)
+-            if (managedKey.wasGenerated == KeyGenerationReason.New && pathExisted) {
+-                recordKeyRegenerationEvent(KeyRegenerationEventReason.Other)
+-                tryWithStorageOr(Unit) { wipeLocal() }
++            // A new key can't decrypt what an old one sealed, so the logins are wiped: when the key was lost, which
++            // LoginsCrypto.recoverFromKeyLoss leaves to this, and when the path existed but the key is new
++            // (https://bugzilla.mozilla.org/show_bug.cgi?id=1970409). On this storage itself: through getStorage(),
++            // the wipe would wait for this very block, and so would every logins call after it, for good.
++            val generated = managedKey.wasGenerated
++            val lost = generated is KeyGenerationReason.RecoveryNeeded
++            if (lost || generated == KeyGenerationReason.New && pathExisted) {
++                if (generated == KeyGenerationReason.New) recordKeyRegenerationEvent(KeyRegenerationEventReason.Other)
++                try {
++                    storage.wipeLocal()
++                } catch (e: LoginsApiException) {
++                    logger.error("Failed to wipe local logins storage after key loss: ", e)
++                }
+             }
+             storage
+         }
+ 
+     internal suspend fun getStorage(): DatabaseLoginsStorage = conn.await()
+ 
++    /** Wipes the logins if the storage is open. One still opening wipes itself, once it knows its key was lost. */
++    internal suspend fun wipeLocalIfOpen() {
++        if (conn.isCompleted && !conn.isCancelled) wipeLocal()
++    }
++
+     /** "Warms up" this storage layer by establishing the database connection. */
+     override suspend fun warmUp() =
+         withContext(coroutineContext) {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt
+index f41f6dcd02..88e34d3cfb 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt
+@@ -83,7 +83,6 @@ import mozilla.components.feature.webcompat.WebCompatFeature
+ import mozilla.components.feature.webnotifications.WebNotificationFeature
+ import mozilla.components.lib.ai.controls.AIFeatureBlockStorage
+ import mozilla.components.lib.ai.controls.dataStore
+-import mozilla.components.lib.dataprotect.SecureAbove22Preferences
+ import mozilla.components.service.digitalassetlinks.RelationChecker
+ import mozilla.components.service.digitalassetlinks.local.StatementApi
+ import mozilla.components.service.digitalassetlinks.local.StatementRelationChecker
+@@ -122,6 +121,7 @@ import org.mozilla.fenix.components.search.ApplicationSearchMiddleware
+ import org.mozilla.fenix.components.search.SearchMigration
+ import org.mozilla.fenix.components.search.SearchWidgetMiddleware
+ import org.mozilla.fenix.downloads.DownloadService
++import org.mozilla.fenix.encri.EncriKeyPreferences
+ import org.mozilla.fenix.ext.components
+ import org.mozilla.fenix.ext.isLargeWindow
+ import org.mozilla.fenix.gecko.GeckoProvider
+@@ -540,8 +540,11 @@ class Core(
+     // We can fully initialize GeckoEngine without initialized our storage.
+     val lazyHistoryStorage = lazy { PlacesHistoryStorage(context, crashReporter) }
+     val lazyBookmarksStorage = lazy { PlacesBookmarksStorage(context) }
+-    val lazyPasswordsStorage = lazy { SyncableLoginsStorage(context, lazySecurePrefs) }
+-    val lazyAutofillStorage = lazy { AutofillCreditCardsAddressesStorage(context, lazySecurePrefs) }
++    // encriox (W6): the logins' and the cards' keys are sealed with the browser's own key in the vault, where Fenix
++    // keeps them in plaintext beside the stores.
++    private val lazyEncriKeys = lazy { EncriKeyPreferences(context) }
++    val lazyPasswordsStorage = lazy { SyncableLoginsStorage(context, lazyEncriKeys) }
++    val lazyAutofillStorage = lazy { AutofillCreditCardsAddressesStorage(context, lazyEncriKeys) }
+     val lazyDomainsAutocompleteProvider = lazy {
+         // Assume this is used together with other autocomplete providers (like history) which have priority 0
+         // and set priority 1 for the domains provider to ensure other providers' results are shown first.
+@@ -707,21 +710,6 @@ class Core(
+ 
+     val longFoxFeature by lazy { LongFoxFeature() }
+ 
+-    /**
+-     * Shared Preferences that encrypt/decrypt using Android KeyStore and lib-dataprotect for 23+ only on Debug builds
+-     * for now, otherwise simply stored. See https://github.com/mozilla-mobile/fenix/issues/8324 Also, this needs
+-     * revision. See https://github.com/mozilla-mobile/fenix/issues/19155
+-     */
+-    private fun getSecureAbove22Preferences() =
+-        SecureAbove22Preferences(
+-            context = context,
+-            name = KEY_STORAGE_NAME,
+-            forceInsecure = !Config.channel.isDebug,
+-            crashReporting = crashReporter,
+-        )
+-
+-    // Temporary. See https://github.com/mozilla-mobile/fenix/issues/19155
+-    private val lazySecurePrefs = lazy { getSecureAbove22Preferences() }
+     val trackingProtectionPolicyFactory =
+         TrackingProtectionPolicyFactory(context.components.settings, context.resources)
+ 
+@@ -772,7 +760,6 @@ class Core(
+     }
+ 
+     companion object {
+-        private const val KEY_STORAGE_NAME = "core_prefs"
+         private const val RECENTLY_CLOSED_MAX = 10
+         const val HISTORY_METADATA_MAX_AGE_IN_MS = 14 * 24 * 60 * 60 * 1000 // 14 days
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKeyPreferences.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKeyPreferences.kt
+new file mode 100644
+index 0000000000..e1f8585073
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKeyPreferences.kt
+@@ -0,0 +1,115 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.content.Context
++import android.content.SharedPreferences
++import android.util.Base64
++import android.util.Log
++import java.security.GeneralSecurityException
++import java.security.SecureRandom
++import java.util.concurrent.ConcurrentHashMap
++import javax.crypto.Cipher
++import javax.crypto.spec.GCMParameterSpec
++import javax.crypto.spec.SecretKeySpec
++import mozilla.components.lib.dataprotect.KeyValuePreferences
++
++/**
++ * Where the logins' and the cards' own keys are kept (encriox W6): sealed with [EncriKey], the key the vault
++ * holds, in preferences of their own, instead of in Fenix's `SecureAbove22Preferences`, which a release keeps in
++ * plaintext beside the stores.
++ *
++ * Nothing here is read or written before the vault has given the browser its key, and [awaitReady] waits for that.
++ * Without it a read throws, and never answers that nothing is stored: a key manager told its key is gone makes a new
++ * one, and every login the old one sealed is lost. A value the vault's key cannot open is another matter: the key
++ * that sealed it is gone from the vault, so it is answered as gone, as `SecureAbove22Preferences` answers a value
++ * Keystore cannot open, and the stores start again (W6). A value once unsealed is kept in memory until the
++ * process ends, as the stores keep the keys they were given.
++ */
++class EncriKeyPreferences(
++    private val context: Context,
++) : KeyValuePreferences {
++    private val prefs: SharedPreferences by lazy { context.getSharedPreferences(NAME, Context.MODE_PRIVATE) }
++    private val unsealed = ConcurrentHashMap<String, String>()
++    private val random = SecureRandom()
++
++    override suspend fun awaitReady() {
++        EncriKey.await()
++    }
++
++    override fun all(): Map<String, String> =
++        prefs.all.keys.mapNotNull { key -> getString(key)?.let { key to it } }.toMap()
++
++    override fun getString(key: String): String? {
++        unsealed[key]?.let { return it }
++        // Even that nothing is stored is answered only with the key in hand.
++        browserKey()
++        val sealed = prefs.getString(key, null) ?: return null
++        return try {
++            open(key, sealed).also { unsealed[key] = it }
++        } catch (unopened: GeneralSecurityException) {
++            Log.e(EncriVault.TAG, "the vault's key does not open $key", unopened)
++            null
++        } catch (malformed: IllegalArgumentException) {
++            Log.e(EncriVault.TAG, "$key is not a sealed value", malformed)
++            null
++        }
++    }
++
++    override fun putString(
++        key: String,
++        value: String,
++    ) {
++        // Committed, not applied: a key lost to a stop a moment later would lose all it sealed (W5, patch 0012).
++        check(prefs.edit().putString(key, seal(key, value)).commit()) { "$key was not saved" }
++        unsealed[key] = value
++    }
++
++    override fun remove(key: String) {
++        check(prefs.edit().remove(key).commit()) { "$key was not removed" }
++        unsealed.remove(key)
++    }
++
++    override fun clear() {
++        check(prefs.edit().clear().commit()) { "the keys were not cleared" }
++        unsealed.clear()
++    }
++
++    private fun browserKey() =
++        EncriKey.current ?: throw IllegalStateException("the vault has not given the browser its key")
++
++    private fun sealingKey() = SecretKeySpec(browserKey(), "AES")
++
++    // AES-256-GCM, a fresh nonce each time, and the value's name as associated data, so a value cannot be moved to
++    // another name.
++    private fun seal(
++        key: String,
++        value: String,
++    ): String {
++        val nonce = ByteArray(NONCE_BYTES).also { random.nextBytes(it) }
++        val cipher = Cipher.getInstance(TRANSFORMATION)
++        cipher.init(Cipher.ENCRYPT_MODE, sealingKey(), GCMParameterSpec(TAG_BITS, nonce))
++        cipher.updateAAD(key.toByteArray())
++        return Base64.encodeToString(nonce + cipher.doFinal(value.toByteArray()), Base64.NO_WRAP)
++    }
++
++    private fun open(
++        key: String,
++        sealed: String,
++    ): String {
++        val bytes = Base64.decode(sealed, Base64.NO_WRAP)
++        val cipher = Cipher.getInstance(TRANSFORMATION)
++        cipher.init(Cipher.DECRYPT_MODE, sealingKey(), GCMParameterSpec(TAG_BITS, bytes, 0, NONCE_BYTES))
++        cipher.updateAAD(key.toByteArray())
++        return String(cipher.doFinal(bytes, NONCE_BYTES, bytes.size - NONCE_BYTES))
++    }
++
++    private companion object {
++        const val NAME = "encriox_keys"
++        const val TRANSFORMATION = "AES/GCM/NoPadding"
++        const val NONCE_BYTES = 12
++        const val TAG_BITS = 128
++    }
++}
+-- 
+2.47.3
+

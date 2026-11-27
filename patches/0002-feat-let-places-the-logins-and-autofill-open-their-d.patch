@@ -37,7 +37,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
  18 files changed, 239 insertions(+), 9 deletions(-)
 
 diff --git a/third_party/application-services/components/autofill/src/autofill.udl b/third_party/application-services/components/autofill/src/autofill.udl
-index f7dca58b14..08fa3d11d3 100644
+index 3ddfccc849..e7a2e6f0ea 100644
 --- a/third_party/application-services/components/autofill/src/autofill.udl
 +++ b/third_party/application-services/components/autofill/src/autofill.udl
 @@ -9,6 +9,11 @@ namespace autofill {
@@ -77,7 +77,7 @@ index 074c2cb716..6314a39478 100644
          let name = PathBuf::from(format!("file:{}?mode=memory&cache=shared", db_path));
          Self::new_named(name, encdec)
 diff --git a/third_party/application-services/components/autofill/src/db/store.rs b/third_party/application-services/components/autofill/src/db/store.rs
-index 4b19cbba34..b8bd7c60e3 100644
+index a5f669d4e9..642cf4f264 100644
 --- a/third_party/application-services/components/autofill/src/db/store.rs
 +++ b/third_party/application-services/components/autofill/src/db/store.rs
 @@ -68,6 +68,18 @@ impl Store {
@@ -126,7 +126,7 @@ index a3d38700d1..a8d933b1c1 100644
                  ErrorHandling::convert(AutofillApiError::UnexpectedAutofillApiError {
                      reason: e.to_string(),
 diff --git a/third_party/application-services/components/autofill/src/lib.rs b/third_party/application-services/components/autofill/src/lib.rs
-index 26acb2bfeb..7a0e57071c 100644
+index e267985ff9..4616e17b9d 100644
 --- a/third_party/application-services/components/autofill/src/lib.rs
 +++ b/third_party/application-services/components/autofill/src/lib.rs
 @@ -48,6 +48,18 @@ pub fn create_autofill_store_with_static_key_manager(
@@ -365,7 +365,7 @@ index 6cca8d71f1..ee836fb7da 100644
  
  enum ConnectionType {
 diff --git a/toolkit/components/uniffi-bindgen-gecko-js/android/components/autofill/android/src/main/java/mozilla/appservices/autofill/autofill.kt b/toolkit/components/uniffi-bindgen-gecko-js/android/components/autofill/android/src/main/java/mozilla/appservices/autofill/autofill.kt
-index ca8657b78a..a79252842a 100644
+index 2c21db7761..f44125b5ca 100644
 --- a/toolkit/components/uniffi-bindgen-gecko-js/android/components/autofill/android/src/main/java/mozilla/appservices/autofill/autofill.kt
 +++ b/toolkit/components/uniffi-bindgen-gecko-js/android/components/autofill/android/src/main/java/mozilla/appservices/autofill/autofill.kt
 @@ -681,6 +681,8 @@ internal object IntegrityCheckingUniffiLib {
@@ -412,7 +412,7 @@ index ca8657b78a..a79252842a 100644
  
  // This template implements a class for working with a Rust struct via a handle
  // to the live Rust struct on the other side of the FFI.
-@@ -5080,4 +5103,22 @@ public object FfiConverterSequenceTypeCreditCardBulkTombstoneResultEntry: FfiCon
+@@ -5082,4 +5105,22 @@ public object FfiConverterSequenceTypeCreditCardBulkTombstoneResultEntry: FfiCon
      }
      
  

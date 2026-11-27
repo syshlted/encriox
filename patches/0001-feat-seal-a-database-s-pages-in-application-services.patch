@@ -43,7 +43,7 @@ Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
  create mode 100644 third_party/application-services/components/support/sql/src/obfsvfs_cipher.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 546a05a39d..c0a12ff034 100644
+index 9b7ac4b395..4ea03b4058 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -7820,6 +7820,8 @@ dependencies = [
@@ -1425,10 +1425,10 @@ index 0000000000..6832988f53
 +    }
 +}
 diff --git a/third_party/application-services/components/support/sql/src/open_database.rs b/third_party/application-services/components/support/sql/src/open_database.rs
-index 1a4b4bb71c..3d8f8011c4 100644
+index ca3671a825..2fffbfefba 100644
 --- a/third_party/application-services/components/support/sql/src/open_database.rs
 +++ b/third_party/application-services/components/support/sql/src/open_database.rs
-@@ -118,6 +118,7 @@ pub fn open_database_with_flags<CI: ConnectionInitializer, P: AsRef<Path>>(
+@@ -117,6 +117,7 @@ pub fn open_database_with_flags<CI: ConnectionInitializer, P: AsRef<Path>>(
      open_flags: OpenFlags,
      connection_initializer: &CI,
  ) -> Result<Connection> {

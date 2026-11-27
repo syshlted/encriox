@@ -103,7 +103,12 @@ sources are there, and are not repeated here:
    (stage 2's patch 0007); Lockstore answers a locked key and a missing one with the same error; `secure_delete` leaves
    a deleted key in Lockstore's write-ahead log (patch 0009); Mozilla's own adoption of a primary password moves the
    HTTP cache's key the same way, and its prompt cannot work on GeckoView, whose `promptPassword` calls a method that
-   does not exist.
+   does not exist. **Drafted 2026-11-26** (W30), each on a branch of this repository with a patch against Firefox's
+   `main`, or the spike's for reference, and a draft of its bug, none filed: `upstream/quotamanager-encrypted-origin`,
+   `upstream/lockstore-wal-after-secure-delete`, `upstream/lockstore-stores-after-kek-move` (its port to `main` owed),
+   `upstream/ac-stores-wait-on-themselves` and `upstream/geckoview-prompt-password`. Each says what it owes before it
+   is submitted: a test, a build of `main`, a reviewer. The embedder's KEK and the launch guard are a request for a
+   feature, not a bug, and have no draft.
 6. **The first usable build** (W17; `docs/first-usable-build.md`): encriox itself, built from this repository, signed
    with its own key and used every day on the user's phones, before anything is published. The user accepted the
    plan's seven recommendations: encriox closes at a lock; Fenix's own records of pages are sealed with the vault's
@@ -173,14 +178,18 @@ sources are there, and are not repeated here:
      to the page's. Found and fixed: Keep let the store's failed open checkpoint the log into the damaged file. Five
      points flagged for veto.
    - **The repository and the build**: ~~`patches/`, `scripts/` and the file naming the Firefox release (W9), S~~
-     **done 2026-11-23 (W26)**, `firefox-release`, `scripts/fetch` and `scripts/build`; the series moved onto the
+     **done 2026-11-23 (W26)**, `firefox-release`, `scripts/fetch` and `scripts/build`; ~~the series moved onto the
      newest release tag, the first measure of a rebase's cost, M; a build type of encriox's own, minified, Gecko
-     optimised, without Fenix's `sharedUserId`, with a `.debug` type beside it, M; the branding, every string and icon
-     that names Firefox, M; Gecko's prefs as the build's defaults, S.
-   - **The spikes' patches that are encriox's**, about 20 of 30, rewritten without the gate and with `.encriox.key`,
-     M.
-   - **What the spikes left**: closing at a lock, carried from the spike's patch 0012 (W20); Fenix's records of
-     pages, L;
+     optimised, without Fenix's `sharedUserId`, with a `.debug` type beside it, M;~~ **done 2026-11-26 (W30)**, Firefox
+     161.0, and `com.systemhalted.encriox` with `.debug` beside it; the branding, every string and icon that names
+     Firefox, M, ~~of which~~ **the names done (W30)**: owed, the icons, the alternative icons, for which a design is
+     the user's, and the strings, most of which go with Mozilla's services below; ~~Gecko's prefs as the build's
+     defaults, S~~ **done (W30)**.
+   - ~~**The spikes' patches that are encriox's**, about 20 of 30, rewritten without the gate and with `.encriox.key`,
+     M.~~ **Done 2026-11-26 (W30)**, as the series' patches 0009 to 0018, with closing at a lock and the foreground
+     service. Owed: a run of a build of the series on the phones.
+   - **What the spikes left**: ~~closing at a lock, carried from the spike's patch 0012 (W20)~~ carried (W30); Fenix's
+     records of pages, L;
      Mozilla's services off, with a check that a session reaches no other server, M; a key that does not open the
      profile, S; the About screen's line, naming the Firefox release and where the source is (W9, W18), and the
      version, S.

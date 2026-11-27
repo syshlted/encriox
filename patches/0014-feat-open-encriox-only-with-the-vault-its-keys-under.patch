@@ -1,0 +1,995 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 20:38:39 +0000
+Subject: [PATCH] feat: open encriox only with the vault, its keys under a
+ secret from it
+
+encriox keeps a key of its own in the vault, 32 random bytes in the
+hidden document .encriox.key at the top of the folder the vault allows
+it (encriox W6, W10): read once the vault is open, or made there and
+read back before it is used, never written over, and refused if it is
+the wrong length, there are two of the name, or it does not read back.
+It holds it in memory alone until the vault locks or the session ends.
+A session kept from before is asked before it is trusted, as a session
+outlives a lock.
+
+Gecko asks at startup for the secret the profile's Lockstore keys are
+kept under (W14), an HMAC of that key under a label of its own. Where
+the vault is locked, or has not let encriox in, encri's own screens
+come up, and if the vault is still not open once they are done,
+encriox ends before Gecko has opened anything of the profile (W15).
+At a lock it closes, letting Gecko write what it holds under its keys
+first (W20). From its first window it keeps a foreground service, so
+that Android never freezes it while it holds the keys, with a
+notification whose Lock button locks the vault; it closes after five
+minutes in the background, and at once if it holds the keys in the
+background without the service, as a process started with no window
+would (W27, W31).
+
+The stage 1 spike's patches 0010 and 0016, the stage 2 spike's 0006,
+0010 and 0012, and stage 3's 0019 and 0020, as one, without the gate,
+which stays in the spikes.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../fenix/app/src/main/AndroidManifest.xml    |  17 ++
+ .../java/org/mozilla/fenix/encri/EncriHold.kt | 206 ++++++++++++++++++
+ .../java/org/mozilla/fenix/encri/EncriKey.kt  | 180 +++++++++++++++
+ .../mozilla/fenix/encri/EncriProfileSecret.kt | 175 +++++++++++++++
+ .../org/mozilla/fenix/encri/EncriUnlock.kt    | 141 ++++++++++++
+ .../fenix/encri/EncriUnlockActivity.kt        |  62 ++++++
+ .../org/mozilla/fenix/encri/EncriVault.kt     |  82 +++++++
+ .../org/mozilla/fenix/gecko/GeckoProvider.kt  |   7 +
+ 8 files changed, 870 insertions(+)
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKey.kt
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlockActivity.kt
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriVault.kt
+
+diff --git a/mobile/android/fenix/app/src/main/AndroidManifest.xml b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+index e41386e1dd..077e5f32eb 100644
+--- a/mobile/android/fenix/app/src/main/AndroidManifest.xml
++++ b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+@@ -821,6 +821,23 @@
+             android:name=".privacyreport.PrivacyReportNotificationReceiver"
+             android:exported="false" />
+ 
++        <!-- encriox (W15): shows encri's own screens when the vault is not open to the browser. -->
++        <activity
++            android:name=".encri.EncriUnlockActivity"
++            android:exported="false"
++            android:excludeFromRecents="true"
++            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
++
++        <!-- encriox (W27): kept while the browser holds the vault's keys, so that Android never freezes it then. -->
++        <service
++            android:name=".encri.EncriHoldService"
++            android:exported="false"
++            android:foregroundServiceType="specialUse">
++            <property
++                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
++                android:value="While the browser holds the keys of the user's encrypted vault, it keeps this service, so that a lock of the vault closes it at once" />
++        </service>
++
+         <service
+             android:name=".session.PrivateNotificationService"
+             android:exported="false"
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
+new file mode 100644
+index 0000000000..0ea1cf4b85
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
+@@ -0,0 +1,206 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.app.Service
++import android.content.Context
++import android.content.Intent
++import android.content.pm.ServiceInfo
++import android.os.Build
++import android.os.Handler
++import android.os.IBinder
++import android.os.Looper
++import android.os.SystemClock
++import android.util.Log
++import androidx.core.app.NotificationCompat
++import androidx.core.app.ServiceCompat
++import androidx.core.content.ContextCompat
++import androidx.lifecycle.DefaultLifecycleObserver
++import androidx.lifecycle.LifecycleOwner
++import androidx.lifecycle.ProcessLifecycleOwner
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.launch
++import org.mozilla.fenix.R
++
++/**
++ * A foreground service of the browser's own, [EncriHoldService], from its first window, and a close after
++ * [BACKGROUND_MILLIS] in the background while it holds the vault's keys (encriox W27, W31). Android 14 and later freeze
++ * a cached app's process, and a lock reaches a frozen browser only once it is opened, every key it holds in its memory
++ * until then: a foreground service keeps its process from being cached, so that a lock, or encri's end, reaches it at
++ * once, and it closes (W20). After five minutes with no window of the browser's started, it closes as at a lock, so
++ * that no key outlives that in a process in the background; a visit to another app shorter than that keeps the session
++ * as it was. A process that holds the keys in the background without the service, one started with no window, closes
++ * at once.
++ *
++ * Everything here runs on the main thread.
++ */
++object EncriHold {
++    private const val TAG = EncriVault.TAG
++    const val BACKGROUND_MILLIS = 5 * 60_000L
++
++    private val main = Handler(Looper.getMainLooper())
++    private lateinit var context: Context
++    private lateinit var close: (why: String) -> Unit
++    private var holding = false
++    private var inFront = false
++    private var serving = false
++    private var backgroundSince = 0L
++
++    private val closeInBackground =
++        Runnable {
++            close("${BACKGROUND_MILLIS / 1000}s in the background")
++        }
++
++    /** Follows the process's windows, and closes with [close], as at a lock. Once, from the main thread. */
++    fun install(
++        context: Context,
++        close: (why: String) -> Unit,
++    ) {
++        this.context = context.applicationContext
++        this.close = close
++        ProcessLifecycleOwner.get().lifecycle.addObserver(
++            object : DefaultLifecycleObserver {
++                override fun onStart(owner: LifecycleOwner) {
++                    inFront = true
++                    update()
++                }
++
++                override fun onStop(owner: LifecycleOwner) {
++                    inFront = false
++                    update()
++                }
++            },
++        )
++    }
++
++    /** Whether the browser holds the vault's keys. */
++    fun held(held: Boolean) {
++        holding = held
++        update()
++    }
++
++    private fun update() {
++        if (!::context.isInitialized) return
++        if (inFront) {
++            // From the first window on, before the vault's key comes: Android refuses a foreground service started
++            // from the background, which the browser is while encri's own unlock is in front.
++            serve()
++            if (backgroundSince != 0L) {
++                Log.i(TAG, "hold: in front again after ${SystemClock.elapsedRealtime() - backgroundSince}ms")
++                backgroundSince = 0L
++            }
++            main.removeCallbacks(closeInBackground)
++            return
++        }
++        if (!holding) {
++            main.removeCallbacks(closeInBackground)
++            backgroundSince = 0L
++            return
++        }
++        if (!serving) {
++            // A process started with no window, by Android or a job, could be frozen with the keys in its memory.
++            close("the vault's keys in the background, with no service")
++            return
++        }
++        if (backgroundSince == 0L) {
++            backgroundSince = SystemClock.elapsedRealtime()
++            Log.i(TAG, "hold: in the background, closes in ${BACKGROUND_MILLIS}ms")
++            main.postDelayed(closeInBackground, BACKGROUND_MILLIS)
++        }
++    }
++
++    private fun serve() {
++        if (serving) return
++        try {
++            ContextCompat.startForegroundService(context, Intent(context, EncriHoldService::class.java))
++            serving = true
++            Log.i(TAG, "hold: service started")
++        } catch (e: IllegalStateException) {
++            // Android's refusal of a foreground service started from the background: the next window starts it.
++            Log.i(TAG, "hold: service not started: $e")
++        }
++    }
++}
++
++/**
++ * The foreground service the browser keeps while it holds the vault's keys ([EncriHold]), with a notification
++ * carrying a Lock button, which locks the vault for every app, as encri's own Lock does: the browser then closes,
++ * as at any lock.
++ */
++class EncriHoldService : Service() {
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
++
++    override fun onBind(intent: Intent?): IBinder? = null
++
++    override fun onStartCommand(
++        intent: Intent?,
++        flags: Int,
++        startId: Int,
++    ): Int {
++        ServiceCompat.startForeground(
++            this,
++            NOTIFICATION_ID,
++            notification(),
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
++                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
++            } else {
++                0
++            },
++        )
++        if (intent?.action == ACTION_LOCK) {
++            Log.i(TAG, "hold: Lock tapped")
++            scope.launch { Log.i(TAG, "hold: the vault locked=${EncriVault.lock()}") }
++        }
++        // Never started again by Android: a browser ended in the background is started by its user, and asks for
++        // the vault.
++        return START_NOT_STICKY
++    }
++
++    private fun notification() =
++        NotificationCompat.Builder(this, channel())
++            .setSmallIcon(R.drawable.ic_status_logo)
++            .setContentTitle("encriox is open")
++            .setContentText("It closes at a lock of the vault, or after five minutes in the background")
++            .setOngoing(true)
++            .setSilent(true)
++            .setContentIntent(
++                PendingIntent.getActivity(
++                    this,
++                    0,
++                    packageManager.getLaunchIntentForPackage(packageName),
++                    PendingIntent.FLAG_IMMUTABLE,
++                ),
++            )
++            .addAction(
++                0,
++                "Lock",
++                PendingIntent.getService(
++                    this,
++                    0,
++                    Intent(this, EncriHoldService::class.java).setAction(ACTION_LOCK),
++                    PendingIntent.FLAG_IMMUTABLE,
++                ),
++            )
++            .build()
++
++    private fun channel(): String {
++        getSystemService(NotificationManager::class.java).createNotificationChannel(
++            NotificationChannel(CHANNEL, "encriox open", NotificationManager.IMPORTANCE_LOW),
++        )
++        return CHANNEL
++    }
++
++    companion object {
++        private const val TAG = EncriVault.TAG
++        private const val CHANNEL = "encriox_hold"
++        private const val NOTIFICATION_ID = 0x656e63
++        private const val ACTION_LOCK = "org.mozilla.fenix.encri.LOCK"
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKey.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKey.kt
+new file mode 100644
+index 0000000000..29c8a4477b
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKey.kt
+@@ -0,0 +1,180 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.os.ParcelFileDescriptor
++import com.systemhalted.encri.client.EncriDocument
++import com.systemhalted.encri.client.EncriResult
++import com.systemhalted.encri.client.EncriSession
++import com.systemhalted.encri.client.NameConflict
++import com.systemhalted.encri.client.VaultEvent
++import java.security.SecureRandom
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.flow.Flow
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.filterNotNull
++import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.withContext
++
++/**
++ * The browser's own key, the study's *vault-gated key* (encriox W6): 32 random bytes, kept as a hidden document,
++ * [NAME], at the top of the folder the vault allows this browser (W10), read once the vault is open to it, and held in
++ * memory alone until the vault locks or the session ends. It is the browser's key and not one of encri's, the content
++ * of a document, so encri's *keys never leave encri* holds.
++ *
++ * The document is never written over. One of the wrong length, two of the name, or one that does not read back as it
++ * was written are refused: whatever was sealed with the key it held would be lost.
++ */
++object EncriKey {
++    const val NAME = ".encriox.key"
++    private const val BYTES = 32
++    private const val OCTET_STREAM = "application/octet-stream"
++
++    private val guard = Mutex()
++    private val held = MutableStateFlow<ByteArray?>(null)
++    private val watching = CoroutineScope(SupervisorJob() + Dispatchers.Default)
++    private var watcher: Job? = null
++
++    /** What [open] did. */
++    sealed interface Holding {
++        data object Made : Holding
++
++        data object Read : Holding
++
++        data object AlreadyHeld : Holding
++
++        data class Refused(val reason: String) : Holding
++    }
++
++    private class Refusal(reason: String) : Exception(reason)
++
++    /** The key, while the vault is open to the browser; null before and after. */
++    val current: ByteArray? get() = held.value
++
++    /** Whether the vault has given the browser its key, as it changes: Gecko's keys follow it (stage 2). */
++    val holding: Flow<Boolean> = held.map { it != null }.distinctUntilChanged()
++
++    /** Waits until the vault has given the browser its key. */
++    suspend fun await(): ByteArray = held.filterNotNull().first()
++
++    /**
++     * Runs [block] with the key once the vault has given it, while nothing can drop it: a lock zeroes the key in
++     * place, and what is derived from one zeroed part way would seal a new database under a key never to be had again.
++     */
++    suspend fun <T> withKey(block: (ByteArray) -> T): T {
++        while (true) {
++            await()
++            guard.withLock { held.value?.let { return block(it) } }
++        }
++    }
++
++    /**
++     * Reads the key from the folder [session]'s grant is rooted at, or makes it there if there is none, and holds it
++     * until the vault locks or the session ends.
++     */
++    suspend fun open(session: EncriSession): Holding =
++        guard.withLock {
++            if (held.value != null) return@withLock Holding.AlreadyHeld
++            try {
++                val folder = session.grant.scope.id
++                val named =
++                    when (val listed = session.list(folder)) {
++                        is EncriResult.Ok -> listed.value.filter { it.name == NAME && !it.isFolder }
++                        is EncriResult.Failed -> throw Refusal("encri would not list the folder: $listed")
++                    }
++                val (key, holding) =
++                    when (named.size) {
++                        0 -> make(session, folder) to Holding.Made
++                        1 -> read(session, named.single()) to Holding.Read
++                        else -> throw Refusal("${named.size} documents are named $NAME")
++                    }
++                held.value = key
++                watcher?.cancel()
++                watcher =
++                    watching.launch {
++                        session.events.first { it == VaultEvent.Locked || it == VaultEvent.Ended }
++                        forget()
++                    }
++                holding
++            } catch (refused: Refusal) {
++                Holding.Refused(refused.message.orEmpty())
++            }
++        }
++
++    /** Drops the key, as a lock does. */
++    suspend fun forget() =
++        guard.withLock {
++            held.value?.fill(0)
++            held.value = null
++        }
++
++    private suspend fun make(
++        session: EncriSession,
++        folder: String,
++    ): ByteArray {
++        val key = ByteArray(BYTES).also { SecureRandom().nextBytes(it) }
++        try {
++            val created =
++                when (val result = session.createFile(folder, NAME, OCTET_STREAM, NameConflict.REFUSE)) {
++                    is EncriResult.Ok -> result.value
++                    is EncriResult.Failed -> throw Refusal("encri would not create $NAME: $result")
++                }
++            val written =
++                when (val result = session.write(created.id) { it.write(key) }) {
++                    is EncriResult.Ok -> result.value
++                    is EncriResult.Failed -> {
++                        session.delete(created.id)
++                        throw Refusal("encri did not save $NAME: $result")
++                    }
++                }
++            // What the vault kept is what is used, so it is read back before anything is sealed with it. Nothing was
++            // sealed with it yet, so nothing is lost if it is deleted.
++            val back =
++                try {
++                    read(session, written)
++                } catch (refused: Refusal) {
++                    session.delete(written.id)
++                    throw refused
++                }
++            if (!back.contentEquals(key)) {
++                back.fill(0)
++                session.delete(written.id)
++                throw Refusal("$NAME did not read back as it was written")
++            }
++            return back
++        } finally {
++            key.fill(0)
++        }
++    }
++
++    private suspend fun read(
++        session: EncriSession,
++        document: EncriDocument,
++    ): ByteArray {
++        if (document.sizeBytes != BYTES.toLong()) throw Refusal("$NAME holds ${document.sizeBytes} bytes, not $BYTES")
++        val descriptor =
++            when (val opened = session.openRead(document.id)) {
++                is EncriResult.Ok -> opened.value
++                is EncriResult.Failed -> throw Refusal("encri would not open $NAME: $opened")
++            }
++        val bytes =
++            withContext(Dispatchers.IO) {
++                ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { it.readBytes() }
++            }
++        if (bytes.size != BYTES) {
++            bytes.fill(0)
++            throw Refusal("$NAME read as ${bytes.size} bytes, not $BYTES")
++        }
++        return bytes
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+new file mode 100644
+index 0000000000..fa6c75706e
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+@@ -0,0 +1,175 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.content.Context
++import android.os.Process
++import android.os.SystemClock
++import android.util.Log
++import javax.crypto.Mac
++import javax.crypto.spec.SecretKeySpec
++import kotlin.system.exitProcess
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.launch
++import kotlinx.coroutines.runBlocking
++import kotlinx.coroutines.withTimeoutOrNull
++import org.mozilla.geckoview.GeckoRuntime
++
++/**
++ * The secret Gecko keeps the profile's Lockstore keys under (encriox W14): derived from the
++ * browser's own key in the vault, [EncriKey], so that the profile's databases, its HTTP cache and its sites' storage
++ * can be opened only while the vault is open to the browser.
++ *
++ * Gecko asks for it once, at startup, on its own thread ([GeckoRuntime.ProfileSecretDelegate]), and waits. This
++ * opens the vault for it, and where the vault is locked or has not let the browser in, brings up encri's own screens
++ * for the user ([EncriUnlock]). If the vault is still not open once they are done, or does not answer, the browser
++ * stops there, before Gecko has opened anything of the profile: it does not start without the vault (the user's word,
++ * encriox W15). Then [follow] closes the browser when the vault's key is dropped, at a lock, letting Gecko write
++ * what it holds under its keys first (W17, W20), and keeps a foreground service while the key is held, closing after
++ * five minutes in the background ([EncriHold], W27).
++ */
++class EncriProfileSecret(
++    context: Context,
++) : GeckoRuntime.ProfileSecretDelegate {
++    private val context = context.applicationContext
++
++    init {
++        // Before any activity is made: encri's screens are started from one of them.
++        EncriUnlock.install(this.context)
++    }
++
++    override fun onProfileSecret(): ByteArray? {
++        val asked = SystemClock.elapsedRealtime()
++        val key = runBlocking { keyFromVault(context) }
++        val after = SystemClock.elapsedRealtime() - asked
++        if (key == null) {
++            Log.i(TAG, "profile secret none after ${after}ms")
++            EncriUnlock.stop()
++        }
++        given = true
++        Log.i(TAG, "profile secret given after ${after}ms")
++        return derive(key)
++    }
++
++    companion object {
++        private const val TAG = EncriVault.TAG
++        private const val WAIT_MILLIS = 30_000L
++        private const val HMAC = "HmacSHA256"
++
++        // How long Gecko has to shut down at a lock before the process is ended anyway.
++        private const val CLOSE_MILLIS = 10_000L
++
++        // The secret is not the vault's key itself, which seals the logins' and the cards' keys too (W6).
++        private val LABEL = "encriox lockstore profile".toByteArray()
++
++        // The main thread's: a GeckoResult answers on the thread that asked, which needs a Looper.
++        private val following = CoroutineScope(SupervisorJob() + Dispatchers.Main)
++
++        private var closing = false
++
++        /** Whether Gecko holds its keys unlocked, as far as this process has told it. */
++        @Volatile
++        private var given = false
++
++        /** The secret for [key], the vault's key. */
++        fun derive(key: ByteArray): ByteArray = Mac.getInstance(HMAC).run {
++            init(SecretKeySpec(key, HMAC))
++            doFinal(LABEL)
++        }
++
++        /**
++         * The vault's key, once the vault is open to the browser: asked of encri's own screens where the vault is
++         * locked or has not let the browser in. Null if it does not open, or does not answer in time.
++         */
++        private suspend fun keyFromVault(context: Context): ByteArray? {
++            when (val opening = withTimeoutOrNull(WAIT_MILLIS) { EncriVault.open(context) }) {
++                null -> {
++                    Log.i(TAG, "profile secret: the vault did not answer in ${WAIT_MILLIS}ms")
++                    return null
++                }
++                EncriVault.Opening.Locked, EncriVault.Opening.NotAuthorized -> {
++                    Log.i(TAG, "profile secret: the vault is not open to the browser: $opening; encri is asked")
++                    if (!EncriUnlock.ask(context)) return null
++                }
++                else -> Unit
++            }
++            return openVault(context)
++        }
++
++        private suspend fun openVault(context: Context): ByteArray? {
++            val opening = EncriVault.open(context)
++            if (opening !is EncriVault.Opening.Open) {
++                Log.i(TAG, "profile secret: the vault is not open to the browser: $opening")
++                return null
++            }
++            val holding = EncriKey.open(opening.session)
++            if (holding is EncriKey.Holding.Refused) {
++                Log.i(TAG, "profile secret: the browser's key was refused: ${holding.reason}")
++                return null
++            }
++            return EncriKey.current
++        }
++
++        /**
++         * Closes the browser whenever the vault's key is dropped, at a lock, once Gecko has its secret; and keeps
++         * [EncriHold]'s foreground service while the key is held, closing after five minutes in the background (W27).
++         */
++        fun follow(
++            context: Context,
++            runtime: GeckoRuntime,
++        ) {
++            following.launch {
++                EncriHold.install(context) { why -> close(runtime, why) }
++                EncriKey.holding.collect { held ->
++                    EncriHold.held(held)
++                    if (!held && given) {
++                        given = false
++                        close(runtime, "the vault locked")
++                    }
++                }
++            }
++        }
++
++        /**
++         * Closes the browser at a lock of the vault (W17): its windows go, and Gecko shuts down while it still holds
++         * the profile's keys, so that what it keeps in memory to write later, a page's first local storage among it,
++         * reaches the disk sealed under them; then the process ends, and every key it held with it, the logins' and
++         * the cards' too. If Gecko has not ended it in [CLOSE_MILLIS], it is ended anyway. After five minutes in the
++         * background too ([EncriHold]). Once.
++         */
++        private fun close(
++            runtime: GeckoRuntime,
++            why: String,
++        ) {
++            // A lock during a close in the background, or the other way round, closes nothing more.
++            if (closing) return
++            closing = true
++            val asked = SystemClock.elapsedRealtime()
++            Log.i(TAG, "browser closes: $why")
++            EncriUnlock.finishAll()
++            // Android Components' engine throws at a shutdown it did not ask for, to hear of it as a crash.
++            runtime.delegate = GeckoRuntime.Delegate {
++                Log.i(TAG, "browser closed: Gecko shut down in ${SystemClock.elapsedRealtime() - asked}ms")
++                end()
++            }
++            Thread(
++                {
++                    SystemClock.sleep(CLOSE_MILLIS)
++                    Log.i(TAG, "browser closed: Gecko had not shut down in ${CLOSE_MILLIS}ms, so it is ended")
++                    end()
++                },
++                "encriox-close",
++            ).apply { isDaemon = true }.start()
++            runtime.shutdown()
++        }
++
++        private fun end(): Nothing {
++            Process.killProcess(Process.myPid())
++            exitProcess(0)
++        }
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
+new file mode 100644
+index 0000000000..58490bf3b7
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
+@@ -0,0 +1,141 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.app.Activity
++import android.app.Application
++import android.content.Context
++import android.content.Intent
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import android.os.Process
++import android.util.Log
++import java.lang.ref.WeakReference
++import java.util.concurrent.CountDownLatch
++import java.util.concurrent.TimeUnit
++import kotlin.system.exitProcess
++import kotlinx.coroutines.CompletableDeferred
++
++/**
++ * Brings up encri's own screens when the browser needs the vault open and it is not: the one that lets the browser in,
++ * and the one that unlocks the vault (encriox W15). Gecko's startup asks, through [EncriProfileSecret]; one request is
++ * shown at a time, and every caller waits on the same answer.
++ *
++ * The screens are started from whichever of the browser's activities is in the foreground, or from the next one to
++ * come there: Android lets an app start an activity from the background only on its old releases.
++ */
++object EncriUnlock {
++    private const val TAG = EncriVault.TAG
++    private const val FINISH_MILLIS = 2000L
++
++    private val main = Handler(Looper.getMainLooper())
++    private val live = mutableListOf<WeakReference<Activity>>()
++    private var resumed: WeakReference<Activity>? = null
++    private var installed = false
++    private var waitingForForeground = false
++    private var pending: CompletableDeferred<Boolean>? = null
++
++    /** Follows the browser's activities, from the application's start: there is one to start the screens from. */
++    @Synchronized
++    fun install(context: Context) {
++        if (installed) return
++        installed = true
++        (context.applicationContext as Application).registerActivityLifecycleCallbacks(Follower)
++    }
++
++    /**
++     * Asks encri to let the browser in and to unlock the vault, as each is needed, and waits for the answer: whether
++     * the vault is open to the browser once encri's screens are done.
++     */
++    suspend fun ask(context: Context): Boolean {
++        install(context)
++        val request =
++            synchronized(this) {
++                pending ?: CompletableDeferred<Boolean>().also {
++                    pending = it
++                    main.post { show() }
++                }
++            }
++        return request.await()
++    }
++
++    /** What [EncriUnlockActivity] found once encri's screens were done. */
++    @Synchronized
++    internal fun answer(open: Boolean) {
++        pending?.complete(open)
++        pending = null
++    }
++
++    /**
++     * Ends the browser without going on: every activity is finished and taken out of the recent apps, then the process
++     * ends, Gecko with it, before it has opened anything of the profile. For a start the vault did not open to.
++     */
++    fun stop(): Nothing {
++        Log.i(TAG, "browser stops: the vault is not open to it")
++        val finished = CountDownLatch(1)
++        main.post {
++            finishAll()
++            finished.countDown()
++        }
++        finished.await(FINISH_MILLIS, TimeUnit.MILLISECONDS)
++        Process.killProcess(Process.myPid())
++        exitProcess(1)
++    }
++
++    /** Finishes every one of the browser's activities and takes it out of the recent apps. On the main thread. */
++    fun finishAll() {
++        synchronized(this) { live.mapNotNull { it.get() } }.forEach { it.finishAndRemoveTask() }
++    }
++
++    private fun show() {
++        val from = synchronized(this) { resumed?.get() }
++        if (from == null) {
++            Log.i(TAG, "unlock waits for the browser to come to the foreground")
++            synchronized(this) { waitingForForeground = true }
++            return
++        }
++        Log.i(TAG, "unlock asks encri, from ${from.javaClass.simpleName}")
++        from.startActivity(Intent(from, EncriUnlockActivity::class.java))
++    }
++
++    private object Follower : Application.ActivityLifecycleCallbacks {
++        override fun onActivityCreated(
++            activity: Activity,
++            savedInstanceState: Bundle?,
++        ) {
++            synchronized(EncriUnlock) { live.add(WeakReference(activity)) }
++        }
++
++        override fun onActivityResumed(activity: Activity) {
++            val ours = activity is EncriUnlockActivity
++            val show =
++                synchronized(EncriUnlock) {
++                    resumed = WeakReference(activity)
++                    (waitingForForeground && !ours).also {
++                        if (it) waitingForForeground = false
++                    }
++                }
++            if (show) show()
++        }
++
++        override fun onActivityPaused(activity: Activity) {
++            synchronized(EncriUnlock) { if (resumed?.get() === activity) resumed = null }
++        }
++
++        override fun onActivityDestroyed(activity: Activity) {
++            synchronized(EncriUnlock) { live.removeAll { it.get() == null || it.get() === activity } }
++        }
++
++        override fun onActivityStarted(activity: Activity) = Unit
++
++        override fun onActivityStopped(activity: Activity) = Unit
++
++        override fun onActivitySaveInstanceState(
++            activity: Activity,
++            outState: Bundle,
++        ) = Unit
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlockActivity.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlockActivity.kt
+new file mode 100644
+index 0000000000..c0698a054e
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlockActivity.kt
+@@ -0,0 +1,62 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.os.Bundle
++import android.util.Log
++import androidx.activity.ComponentActivity
++import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
++import androidx.lifecycle.lifecycleScope
++import com.systemhalted.encri.client.Encri
++import kotlinx.coroutines.launch
++
++/**
++ * Shows encri's own screens for [EncriUnlock]: the one that lets the browser in, if it is not, then the one that
++ * unlocks the vault, if it is locked, each once. It draws nothing of its own, and answers whether the vault is open to
++ * the browser when they are done; one that ends before then answers that it is not.
++ */
++class EncriUnlockActivity : ComponentActivity() {
++    private val asked = mutableSetOf<String>()
++    private var answered = false
++    private val ask = registerForActivityResult(StartActivityForResult()) { lifecycleScope.launch { proceed() } }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        // Made again after a change of configuration, the screen it asked for answers to the result above.
++        if (savedInstanceState == null) lifecycleScope.launch { proceed() }
++    }
++
++    private suspend fun proceed() {
++        when (val opening = EncriVault.open(this)) {
++            EncriVault.Opening.NotAuthorized ->
++                if (asked.add(AUTHORIZE)) ask.launch(Encri.authorizationIntent(EncriVault.RIGHTS)) else answer(opening)
++            EncriVault.Opening.Locked ->
++                if (asked.add(UNLOCK)) ask.launch(Encri.unlockIntent()) else answer(opening)
++            else -> answer(opening)
++        }
++    }
++
++    private fun answer(opening: EncriVault.Opening) {
++        val open = opening is EncriVault.Opening.Open
++        Log.i(TAG, "unlock answered open=$open${if (open) "" else ": $opening"}")
++        answered = true
++        EncriUnlock.answer(open)
++        finish()
++    }
++
++    override fun onDestroy() {
++        if (isFinishing && !answered) {
++            Log.i(TAG, "unlock answered open=false: its screen ended first")
++            EncriUnlock.answer(false)
++        }
++        super.onDestroy()
++    }
++
++    private companion object {
++        const val TAG = EncriVault.TAG
++        const val AUTHORIZE = "authorize"
++        const val UNLOCK = "unlock"
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriVault.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriVault.kt
+new file mode 100644
+index 0000000000..bd6f0bf178
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriVault.kt
+@@ -0,0 +1,82 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.content.Context
++import com.systemhalted.encri.client.ConnectResult
++import com.systemhalted.encri.client.Encri
++import com.systemhalted.encri.client.EncriConnection
++import com.systemhalted.encri.client.EncriResult
++import com.systemhalted.encri.client.EncriSession
++import com.systemhalted.encri.client.Failure
++import com.systemhalted.encri.client.Right
++import com.systemhalted.encri.client.SessionOutcome
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++
++/**
++ * encriox's way into the vault (encriox W1): one connection and one session, opened on first use and kept while encri
++ * answers it. Nothing here asks the user anything; [EncriUnlock] does.
++ */
++object EncriVault {
++    /** The tag of everything encriox's own code logs. */
++    const val TAG = "encriox"
++
++    /** One folder's worth, never the whole vault (the study, *Encri's side*). */
++    val RIGHTS: Set<Right> = setOf(Right.READ, Right.WRITE, Right.CREATE, Right.DELETE)
++
++    private val guard = Mutex()
++    private var connection: EncriConnection? = null
++    private var session: EncriSession? = null
++
++    /** What [open] found. */
++    sealed interface Opening {
++        data class Open(val session: EncriSession) : Opening
++
++        data object NotAuthorized : Opening
++
++        data object Locked : Opening
++
++        data class Refused(val reason: String) : Opening
++    }
++
++    suspend fun open(context: Context): Opening =
++        guard.withLock {
++            val live = connection?.takeIf { it.isConnected }
++            session?.takeIf { live != null && it.isOpen }?.let { held ->
++                // A session outlives a lock, and encri can end one before the client hears of it, so it is asked.
++                when (val asked = held.stat(held.grant.scope.id)) {
++                    is EncriResult.Ok -> return@withLock Opening.Open(held)
++                    is EncriResult.Failed -> if (asked.failure == Failure.LOCKED) return@withLock Opening.Locked
++                }
++                held.close()
++            }
++            session = null
++            val held =
++                live ?: when (val result = Encri.connect(context.applicationContext)) {
++                    is ConnectResult.Connected -> result.connection.also { connection = it }
++                    else -> return@withLock Opening.Refused(result.toString())
++                }
++            when (val outcome = held.openSession()) {
++                is SessionOutcome.Opened -> Opening.Open(outcome.session.also { session = it })
++                SessionOutcome.NotAuthorized -> Opening.NotAuthorized
++                SessionOutcome.Locked -> Opening.Locked
++                else -> Opening.Refused(outcome.toString())
++            }
++        }
++
++    /**
++     * Locks the vault, for every app and for encri, through the session the browser holds: the browser hears of it as
++     * of any lock, and closes. Whether encri locked it.
++     */
++    suspend fun lock(): Boolean = guard.withLock { session?.lock() is EncriResult.Ok }
++
++    /** Drops the session, so that the next [open] asks encri for a new one. */
++    suspend fun forget() =
++        guard.withLock {
++            session?.close()
++            session = null
++        }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/gecko/GeckoProvider.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/gecko/GeckoProvider.kt
+index 1edcf54eeb..ff79fe7671 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/gecko/GeckoProvider.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/gecko/GeckoProvider.kt
+@@ -20,6 +20,7 @@ import mozilla.components.service.sync.autofill.GeckoCreditCardsAddressesStorage
+ import mozilla.components.service.sync.logins.GeckoLoginStorageDelegate
+ import org.mozilla.fenix.Config
+ import org.mozilla.fenix.components.appstate.AppAction
++import org.mozilla.fenix.encri.EncriProfileSecret
+ import org.mozilla.fenix.ext.components
+ import org.mozilla.fenix.nimbus.FxNimbus
+ import org.mozilla.geckoview.GeckoRuntime
+@@ -71,6 +72,9 @@ object GeckoProvider {
+         }
+ 
+         val geckoRuntime = GeckoRuntime.create(context, runtimeSettings)
++        // encriox (W20, W27): the browser closes at a lock of the vault, and holds a foreground service while it has
++        // the vault's keys.
++        EncriProfileSecret.follow(context, geckoRuntime)
+ 
+         geckoRuntime.autocompleteStorageDelegate =
+             GeckoAutocompleteStorageDelegate(
+@@ -107,6 +111,9 @@ object GeckoProvider {
+             GeckoRuntimeSettings.Builder()
+                 .crashHandler(CrashHandlerService::class.java)
+                 .experimentDelegate(NimbusExperimentDelegate())
++                // encriox (W14, W15): the profile's Lockstore keys are kept under a secret from the vault's key, and
++                // Gecko does not start without the vault.
++                .profileSecretDelegate(EncriProfileSecret(context))
+                 .contentBlocking(
+                     policy.toContentBlockingSetting(
+                         queryParameterStripping = false,
+-- 
+2.47.3
+

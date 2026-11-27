@@ -172,7 +172,7 @@ index 82114b1200..604a616200 100644
      }
  
 diff --git a/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCreditCardsAddressesStorage.kt b/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCreditCardsAddressesStorage.kt
-index 81f1aee3b6..c17e81c862 100644
+index 8f515a087a..ca1705e6d2 100644
 --- a/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCreditCardsAddressesStorage.kt
 +++ b/mobile/android/android-components/components/service/sync-autofill/src/main/java/mozilla/components/service/sync/autofill/AutofillCreditCardsAddressesStorage.kt
 @@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
@@ -219,7 +219,7 @@ index 81f1aee3b6..c17e81c862 100644
              AutofillStorageConnection
          }
      }
-@@ -219,12 +230,19 @@ class AutofillCreditCardsAddressesStorage(
+@@ -220,12 +231,19 @@ class AutofillCreditCardsAddressesStorage(
  internal object AutofillStorageConnection : Closeable {
      @GuardedBy("this") private var storage: RustAutofillStorage? = null
  

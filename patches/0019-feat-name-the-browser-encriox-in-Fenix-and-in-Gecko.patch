@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 20:46:45 +0000
+Subject: [PATCH] feat: name the browser encriox, in Fenix and in Gecko
+
+Mozilla's trademark policy has a fork named and branded as itself
+(encriox's study, F7; W3): the app is encriox, its debug build encriox
+debug, and Gecko's brand, the unofficial one a local build takes, is
+encriox in its pages and its messages. The vendor stays Mozilla's, as
+Gecko's own is.
+
+Only the names change here. Fenix's icons, its alternative icons, and
+the strings that name Firefox or Mozilla's services in every locale are
+owed, and most of those strings go with the services encriox turns off
+(W17's decision 3).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mobile/android/branding/unofficial/configure.sh             | 2 +-
+ mobile/android/branding/unofficial/locales/en-US/brand.ftl  | 6 +++---
+ .../branding/unofficial/locales/en-US/brand.properties      | 4 ++--
+ .../fenix/app/src/main/res/values/static_strings.xml        | 4 ++--
+ .../fenix/app/src/release/res/values/static_strings.xml     | 2 +-
+ 5 files changed, 9 insertions(+), 9 deletions(-)
+
+diff --git a/mobile/android/branding/unofficial/configure.sh b/mobile/android/branding/unofficial/configure.sh
+index e317ab7b44..9f15e1c904 100644
+--- a/mobile/android/branding/unofficial/configure.sh
++++ b/mobile/android/branding/unofficial/configure.sh
+@@ -2,4 +2,4 @@
+ # License, v. 2.0. If a copy of the MPL was not distributed with this
+ # file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ 
+-MOZ_APP_DISPLAYNAME="Fennec"
++MOZ_APP_DISPLAYNAME="encriox"
+diff --git a/mobile/android/branding/unofficial/locales/en-US/brand.ftl b/mobile/android/branding/unofficial/locales/en-US/brand.ftl
+index f69d87c050..68507f17c8 100644
+--- a/mobile/android/branding/unofficial/locales/en-US/brand.ftl
++++ b/mobile/android/branding/unofficial/locales/en-US/brand.ftl
+@@ -12,9 +12,9 @@
+ ##
+ ## Reference: https://www.mozilla.org/styleguide/communications/translation/
+ 
+--brand-short-name = Fennec
+--brand-full-name = Mozilla Fennec
++-brand-short-name = encriox
++-brand-full-name = encriox
+ # This brand name can be used in messages where the product name needs to
+ # remain unchanged across different versions (Nightly, Beta, etc.).
+--brand-product-name = Firefox
++-brand-product-name = encriox
+ -vendor-short-name = Mozilla
+diff --git a/mobile/android/branding/unofficial/locales/en-US/brand.properties b/mobile/android/branding/unofficial/locales/en-US/brand.properties
+index 9cedd01afc..b2fb60aa5a 100644
+--- a/mobile/android/branding/unofficial/locales/en-US/brand.properties
++++ b/mobile/android/branding/unofficial/locales/en-US/brand.properties
+@@ -2,5 +2,5 @@
+ # License, v. 2.0. If a copy of the MPL was not distributed with this
+ # file, You can obtain one at http://mozilla.org/MPL/2.0/.
+ 
+-brandShortName=Fennec
+-brandFullName=Mozilla Fennec
++brandShortName=encriox
++brandFullName=encriox
+diff --git a/mobile/android/fenix/app/src/main/res/values/static_strings.xml b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+index 5cd4313e2e..93f964454c 100644
+--- a/mobile/android/fenix/app/src/main/res/values/static_strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+@@ -4,8 +4,8 @@
+    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+ <resources xmlns:tools="http://schemas.android.com/tools">
+     <!-- Name of the application -->
+-    <string name="app_name" translatable="false">Firefox Fenix</string>
+-    <string name="firefox" translatable="false">Firefox</string>
++    <string name="app_name" translatable="false">encriox debug</string>
++    <string name="firefox" translatable="false">encriox</string>
+ 
+     <!-- Preference for developers -->
+     <string name="preference_leakcanary" translatable="false">LeakCanary</string>
+diff --git a/mobile/android/fenix/app/src/release/res/values/static_strings.xml b/mobile/android/fenix/app/src/release/res/values/static_strings.xml
+index c13e4d4525..015b95f966 100644
+--- a/mobile/android/fenix/app/src/release/res/values/static_strings.xml
++++ b/mobile/android/fenix/app/src/release/res/values/static_strings.xml
+@@ -4,5 +4,5 @@
+    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+ <resources>
+     <!-- Name of the application -->
+-    <string name="app_name" translatable="false">Firefox</string>
++    <string name="app_name" translatable="false">encriox</string>
+ </resources>
+-- 
+2.47.3
+

@@ -1,0 +1,249 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 20:43:23 +0000
+Subject: [PATCH] feat: write downloads into the vault, whole or not at all
+
+Fenix's downloads go into the folder the vault allows encriox, through
+encri-client's write, instead of into the public Downloads collection
+(encriox W1, W4). encri saves only what a writer finishes, and replaces
+a document whole (encri-api L11), so a download that stopped part way
+is abandoned, not saved cut short: one that ended before the length its
+response promised, and one paused or cancelled, which ends the copy as
+the end of the response does (W5). Such a download shows as what
+stopped it, never as failed, its copied bytes forgotten, and Resume
+brings it whole from the start (W19).
+
+The stage 1 spike's patches 0003, 0008 and 0020, as one, without the
+spike's switch to Fenix's own writer, its timings, or the file's name
+in the log.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../downloads/AbstractFetchDownloadService.kt |  29 +++-
+ .../fenix/downloads/DownloadService.kt        |   8 +-
+ .../fenix/encri/EncriDownloadFileWriter.kt    | 126 ++++++++++++++++++
+ 3 files changed, 159 insertions(+), 4 deletions(-)
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDownloadFileWriter.kt
+
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
+index 7a51af9589..58d5ed88f8 100644
+--- a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/AbstractFetchDownloadService.kt
+@@ -174,6 +174,24 @@ abstract class AbstractFetchDownloadService : Service() {
+         }
+     }
+ 
++    /**
++     * encriox (W5): whether the download is still running, for a writer that keeps nothing of a download
++     * that stopped. A pause or a cancel ends the copy just as the end of the response does, so such a writer asks
++     * this once the copy returns.
++     */
++    protected fun isDownloading(downloadId: String): Boolean =
++        downloadJobs[downloadId]?.let { getDownloadJobStatus(it) == DOWNLOADING } == true
++
++    /**
++     * encriox (W5): forgets what was copied, for a writer that kept none of it, so that a retry asks for
++     * the whole file and not for the rest of it, and the download no longer shows a part of it as copied.
++     */
++    protected fun forgetCopiedBytes(downloadId: String) {
++        val job = downloadJobs[downloadId] ?: return
++        job.currentBytesCopied = 0
++        updateDownloadState(job.state.copy(currentBytesCopied = 0))
++    }
++
+     internal val broadcastReceiver by lazy {
+         object : BroadcastReceiver() {
+             @Suppress("LongMethod")
+@@ -195,7 +213,10 @@ abstract class AbstractFetchDownloadService : Service() {
+                                 directoryPath = currentDownloadJobState.state.directoryPath,
+                                 fileName = currentDownloadJobState.state.fileName,
+                             )
+-                        if (!fileExists) {
++                        // encriox (W5): a download nothing was kept of has no file to resume into, and
++                        // starts again from the start, as a writer into the vault leaves every one it stopped.
++                        val keptNothing = currentDownloadJobState.currentBytesCopied == 0L
++                        if (!fileExists && !keptNothing) {
+                             currentDownloadJobState.lastNotificationUpdate = dateTimeProvider.currentTimeMillis()
+                             currentDownloadJobState.createdTime = dateTimeProvider.currentTimeMillis()
+                             currentDownloadJobState.notifiedStopped = false
+@@ -517,6 +538,12 @@ abstract class AbstractFetchDownloadService : Service() {
+         try {
+             performDownload(currentDownloadJobState)
+         } catch (e: Exception) {
++            // encriox (W5): a writer that keeps nothing of a stopped download throws once its copy
++            // returns. It was paused or cancelled, as the user asked, and has not failed.
++            if (getDownloadJobStatus(currentDownloadJobState) in listOf(PAUSED, CANCELLED)) {
++                logger.debug("Download for ${currentDownloadJobState.state.id} stopped; its writer kept nothing", e)
++                return
++            }
+             logger.error("Unable to complete download for ${currentDownloadJobState.state.id} marked as FAILED", e)
+             setDownloadJobStatus(currentDownloadJobState, FAILED)
+         }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/downloads/DownloadService.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/downloads/DownloadService.kt
+index 5768ca8036..242a6209f8 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/downloads/DownloadService.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/downloads/DownloadService.kt
+@@ -10,12 +10,12 @@ import mozilla.components.feature.downloads.DefaultPackageNameProvider
+ import mozilla.components.feature.downloads.DownloadEstimator
+ import mozilla.components.feature.downloads.FileSizeFormatter
+ import mozilla.components.feature.downloads.PackageNameProvider
+-import mozilla.components.feature.downloads.filewriter.DefaultDownloadFileWriter
+ import mozilla.components.feature.downloads.filewriter.DownloadFileWriter
+ import mozilla.components.support.base.android.NotificationsDelegate
+ import mozilla.components.support.utils.DefaultDownloadFileUtils
+ import mozilla.components.support.utils.DownloadFileUtils
+ import org.mozilla.fenix.R
++import org.mozilla.fenix.encri.EncriDownloadFileWriter
+ import org.mozilla.fenix.ext.components
+ import org.mozilla.fenix.settings.downloads.DownloadLocationManager
+ 
+@@ -41,10 +41,12 @@ class DownloadService : AbstractFetchDownloadService() {
+             },
+         )
+     }
++    // encriox (W1, W4): a download goes into the vault, whole or not at all.
+     override val downloadFileWriter: DownloadFileWriter by lazy {
+-        DefaultDownloadFileWriter(
++        EncriDownloadFileWriter(
+             context = applicationContext,
+-            downloadFileUtils = downloadFileUtils,
++            isRunning = ::isDownloading,
++            onNothingKept = ::forgetCopiedBytes,
+         )
+     }
+ }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDownloadFileWriter.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDownloadFileWriter.kt
+new file mode 100644
+index 0000000000..fa2d43b530
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDownloadFileWriter.kt
+@@ -0,0 +1,126 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.content.Context
++import android.util.Log
++import com.systemhalted.encri.client.EncriDocument
++import com.systemhalted.encri.client.EncriResult
++import com.systemhalted.encri.client.NameConflict
++import java.io.FilterOutputStream
++import java.io.IOException
++import java.io.OutputStream
++import kotlinx.coroutines.runBlocking
++import mozilla.components.browser.state.state.content.DownloadState
++import mozilla.components.feature.downloads.filewriter.DownloadFileWriter
++
++/**
++ * Writes a download into the folder the user gave encriox in the vault, through encri-client's `write`, instead of
++ * into the public Downloads collection (encriox W1, W4).
++ *
++ * The vault keeps all of a download or none of it (encri-api L11). [isRunning] says whether a download is still
++ * running once its copy returns, and [onNothingKept] is told of every one the vault kept nothing of, so that a retry
++ * starts from the start (W5).
++ */
++class EncriDownloadFileWriter(
++    private val context: Context,
++    private val isRunning: (downloadId: String) -> Boolean = { true },
++    private val onNothingKept: (downloadId: String) -> Unit = {},
++) : DownloadFileWriter {
++    override fun useFileStream(
++        download: DownloadState,
++        append: Boolean,
++        shouldUseScopedStorage: Boolean,
++        onUpdateState: (DownloadState) -> Unit,
++        block: (OutputStream) -> Unit,
++    ) {
++        var bytes = 0L
++        val counted: (OutputStream) -> Unit = { out ->
++            val counting = CountingOutputStream(out)
++            block(counting)
++            counting.flush()
++            bytes = counting.count
++            // Paused or cancelled, the copy stops and returns normally, as it does at the end of the response. encri
++            // saves what a writer finishes, so a copy that stopped is thrown here, which abandons it. Without a
++            // length, only the download's status says that it stopped.
++            val expected = download.contentLength
++            if (!isRunning(download.id)) {
++                throw IOException("stopped at ${counting.count} bytes; the vault keeps nothing")
++            }
++            if (expected != null && expected > 0 && counting.count < expected) {
++                throw IOException("stopped at ${counting.count} of $expected bytes; the vault keeps nothing")
++            }
++        }
++        try {
++            if (append) {
++                throw IOException("encri replaces a document whole, so a download cannot resume into it")
++            }
++            writeToVault(download.fileName ?: "download", download.contentType, counted)
++        } catch (failed: IOException) {
++            onNothingKept(download.id)
++            throw failed
++        }
++        Log.i(EncriVault.TAG, "download into the vault: $bytes bytes")
++    }
++
++    /** Creates [name] in the granted folder, under a free name, and writes it whole; the document, once saved. */
++    private fun writeToVault(
++        name: String,
++        mimeType: String?,
++        writer: (OutputStream) -> Unit,
++    ): EncriDocument =
++        runBlocking {
++            val session =
++                when (val opening = EncriVault.open(context)) {
++                    is EncriVault.Opening.Open -> opening.session
++                    else -> throw IOException("the vault is not open to this browser: $opening")
++                }
++            val created =
++                when (
++                    val result =
++                        session.createFile(
++                            session.grant.scope.id,
++                            name,
++                            mimeType?.substringBefore(';')?.trim()?.ifEmpty { null } ?: OCTET_STREAM,
++                            NameConflict.PICK_FREE_NAME,
++                        )
++                ) {
++                    is EncriResult.Ok -> result.value
++                    is EncriResult.Failed -> {
++                        EncriVault.forget()
++                        throw IOException("encri would not create the download: $result")
++                    }
++                }
++            when (val written = session.write(created.id) { out -> writer(out) }) {
++                is EncriResult.Ok -> written.value
++                is EncriResult.Failed -> {
++                    session.delete(created.id)
++                    throw IOException("encri did not save the download: $written")
++                }
++            }
++        }
++
++    private class CountingOutputStream(out: OutputStream) : FilterOutputStream(out) {
++        var count = 0L
++
++        override fun write(b: Int) {
++            out.write(b)
++            count++
++        }
++
++        override fun write(
++            b: ByteArray,
++            off: Int,
++            len: Int,
++        ) {
++            out.write(b, off, len)
++            count += len
++        }
++    }
++
++    private companion object {
++        const val OCTET_STREAM = "application/octet-stream"
++    }
++}
+-- 
+2.47.3
+

@@ -1,0 +1,15 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The encri-api commit encriox is built against, as encri's companions name theirs (encri D126).
+#
+# encriox builds encri-api's client from source, as an included build of the Firefox checkout's root Gradle build
+# (patch 0013), from the checkout scripts/build gives it, ../encri-api beside this repository by default. A
+# developer's checkout uses whatever that holds; scripts/build warns when it is not at this commit, as
+# scripts/ci/encri-api check says. So a build names the encri-api it was built from by this line, which a
+# reproducible build needs (encri D116, D126).
+#
+# Bump it in the commit that needs the newer encri-api, and push encri-api first.
+repository=https://github.com/syshlted/encri-api.git
+commit=4020f8b1f348044435b4e2df7920e65655079734

@@ -1,0 +1,593 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 20:42:14 +0000
+Subject: [PATCH] feat: seal places, the logins and autofill under keys from
+ the vault's
+
+Fenix gives places', the logins' and autofill's stores the keys the
+series lets them seal their databases with (encriox W21): each an HMAC
+of encriox's own key in the vault under a label of its own, which waits
+for that key, so none of the three databases is opened before the vault
+is open to the browser.
+
+Each store's key waits, too, for its database to be read through under
+it at start (W25). One that does not open is the user's to repair,
+delete or keep, asked in the browser's own prompt over its first
+window: repaired into a new sealed database with what SQLite's recovery
+can read, deleted to start that store empty, or kept, and then refused
+its key that session, as a failed open of its own would be, so that
+nothing opens it and checkpoints its log into the damaged file. One
+under another key is never offered for deletion, and nothing is deleted
+unasked. With Sync off, the prompt says a deleted store does not come
+back. Its buttons take no tap for their first second.
+
+The stage 3 spike's patches 0004, 0013, 0014, 0015 and 0017, and
+0016's prompt, as one, without the gate's own database and states.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../fenix/app/src/main/AndroidManifest.xml    |   7 +
+ .../java/org/mozilla/fenix/components/Core.kt |  25 +-
+ .../mozilla/fenix/encri/EncriDatabaseKeys.kt  |  44 +++
+ .../org/mozilla/fenix/encri/EncriStores.kt    | 306 ++++++++++++++++++
+ .../fenix/encri/EncriStoresActivity.kt        |  66 ++++
+ .../org/mozilla/fenix/encri/EncriUnlock.kt    |  20 +-
+ 6 files changed, 463 insertions(+), 5 deletions(-)
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt
+ create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStoresActivity.kt
+
+diff --git a/mobile/android/fenix/app/src/main/AndroidManifest.xml b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+index 077e5f32eb..dde7072835 100644
+--- a/mobile/android/fenix/app/src/main/AndroidManifest.xml
++++ b/mobile/android/fenix/app/src/main/AndroidManifest.xml
+@@ -828,6 +828,13 @@
+             android:excludeFromRecents="true"
+             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+ 
++        <!-- encriox (W25): asks what to do with a sealed database that does not open. -->
++        <activity
++            android:name=".encri.EncriStoresActivity"
++            android:exported="false"
++            android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
++            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
++
+         <!-- encriox (W27): kept while the browser holds the vault's keys, so that Android never freezes it then. -->
+         <service
+             android:name=".encri.EncriHoldService"
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt
+index 88e34d3cfb..5b6f2f0f7a 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Core.kt
+@@ -122,6 +122,7 @@ import org.mozilla.fenix.components.search.SearchMigration
+ import org.mozilla.fenix.components.search.SearchWidgetMiddleware
+ import org.mozilla.fenix.downloads.DownloadService
+ import org.mozilla.fenix.encri.EncriKeyPreferences
++import org.mozilla.fenix.encri.EncriStores
+ import org.mozilla.fenix.ext.components
+ import org.mozilla.fenix.ext.isLargeWindow
+ import org.mozilla.fenix.gecko.GeckoProvider
+@@ -538,13 +539,29 @@ class Core(
+     // Use these for startup-path code, where we don't want to do any work that's not strictly necessary.
+     // For example, this is how the GeckoEngine delegates (history, logins) are configured.
+     // We can fully initialize GeckoEngine without initialized our storage.
+-    val lazyHistoryStorage = lazy { PlacesHistoryStorage(context, crashReporter) }
+-    val lazyBookmarksStorage = lazy { PlacesBookmarksStorage(context) }
++    // encriox (W21, W25): places' database, which holds the history and the bookmarks, and the logins' and the cards'
++    // are sealed with keys from the browser's own in the vault. Each key waits for its database to be read through, and
++    // for the user's answer if it does not open.
++    private fun sealedWith(store: EncriStores.Store): suspend () -> ByteArray = { EncriStores.key(context, store) }
++    val lazyHistoryStorage = lazy {
++        PlacesHistoryStorage(context, crashReporter, databaseKey = sealedWith(EncriStores.Store.PLACES))
++    }
++    val lazyBookmarksStorage = lazy {
++        PlacesBookmarksStorage(context, databaseKey = sealedWith(EncriStores.Store.PLACES))
++    }
+     // encriox (W6): the logins' and the cards' keys are sealed with the browser's own key in the vault, where Fenix
+     // keeps them in plaintext beside the stores.
+     private val lazyEncriKeys = lazy { EncriKeyPreferences(context) }
+-    val lazyPasswordsStorage = lazy { SyncableLoginsStorage(context, lazyEncriKeys) }
+-    val lazyAutofillStorage = lazy { AutofillCreditCardsAddressesStorage(context, lazyEncriKeys) }
++    val lazyPasswordsStorage = lazy {
++        SyncableLoginsStorage(context, lazyEncriKeys, databaseKey = sealedWith(EncriStores.Store.LOGINS))
++    }
++    val lazyAutofillStorage = lazy {
++        AutofillCreditCardsAddressesStorage(
++            context,
++            lazyEncriKeys,
++            databaseKey = sealedWith(EncriStores.Store.AUTOFILL),
++        )
++    }
+     val lazyDomainsAutocompleteProvider = lazy {
+         // Assume this is used together with other autocomplete providers (like history) which have priority 0
+         // and set priority 1 for the domains provider to ensure other providers' results are shown first.
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
+new file mode 100644
+index 0000000000..007a5e2245
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
+@@ -0,0 +1,44 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.os.SystemClock
++import android.util.Log
++import javax.crypto.Mac
++import javax.crypto.spec.SecretKeySpec
++
++/**
++ * The keys application-services' databases are sealed with (encriox, stage 3; `docs/sealed-history.md`):
++ * places', which holds the history and the bookmarks, the logins' and autofill's. Each is an HMAC of the browser's own
++ * key in the vault, [EncriKey], under a label of its own, as Gecko's secret is ([EncriProfileSecret]), and each waits
++ * for that key: none of the three databases is opened before the vault is open to the browser, and a start without
++ * the vault ends before (W15).
++ */
++object EncriDatabaseKeys {
++    private const val TAG = EncriVault.TAG
++    private const val HMAC = "HmacSHA256"
++
++    /** places.sqlite's: the history and the bookmarks. */
++    suspend fun places(): ByteArray = derive("places")
++
++    /** logins2.sqlite's: each login's origin and times, with its username and password sealed again inside. */
++    suspend fun logins(): ByteArray = derive("logins")
++
++    /** autofill.sqlite's: the cards and the addresses. */
++    suspend fun autofill(): ByteArray = derive("autofill")
++
++    private suspend fun derive(database: String): ByteArray {
++        val asked = SystemClock.elapsedRealtime()
++        val key =
++            EncriKey.withKey { vaultKey ->
++                Mac.getInstance(HMAC).run {
++                    init(SecretKeySpec(vaultKey, HMAC))
++                    doFinal("encriox $database database".toByteArray())
++                }
++            }
++        Log.i(TAG, "database key given: $database after ${SystemClock.elapsedRealtime() - asked}ms")
++        return key
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt
+new file mode 100644
+index 0000000000..ef279ef277
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt
+@@ -0,0 +1,306 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.content.Context
++import android.content.Intent
++import android.os.SystemClock
++import android.util.Log
++import java.io.File
++import java.util.concurrent.ConcurrentHashMap
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CompletableDeferred
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Deferred
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.async
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.sync.withLock
++import mozilla.appservices.autofill.AutofillApiException
++import mozilla.appservices.logins.LoginsApiException
++import mozilla.appservices.places.uniffi.PlacesApiException
++import mozilla.appservices.places.uniffi.SealedDatabaseState
++import mozilla.appservices.places.uniffi.sealedDatabaseCheck
++import mozilla.appservices.places.uniffi.sealedDatabaseRepair
++
++/**
++ * Asks the user what to do with a sealed database that does not open, before its store opens it (encriox W22):
++ * places', which holds the history and the bookmarks, the logins' and autofill's. Each store's key waits here, once a
++ * process, for its database to be read through under it. One that opens, or is not there yet, goes on at once. One
++ * that does not brings up a question, from whichever of the browser's activities is in the foreground, and its store
++ * waits for the answer:
++ *
++ * - damaged, under its own key: repair it, which keeps what SQLite's recovery can still read and loses the rest;
++ *   delete it, and start the store empty; or keep it as it is, and go on without it;
++ * - sealed under another key: kept as it is, and gone on without, never offered for deletion;
++ * - in the clear, which a sealed open refuses: delete it, or keep it.
++ *
++ * Nothing is deleted unasked. A kept database is asked about again at the next start, and its store does not open it:
++ * each of its opens fails as one of the database's own would have, which the store takes as it always has, so that
++ * nothing is written into it, not even a checkpoint of its log. Sync is off (W17), so the questions say that nothing
++ * deleted or lost comes back.
++ */
++object EncriStores {
++    private const val TAG = EncriVault.TAG
++
++    /**
++     * The three sealed stores, each by its database and its key, and what its store is answered for a database the
++     * user kept: what a failed open of its own throws.
++     */
++    enum class Store(
++        internal val label: String,
++        internal val title: String,
++        internal val subject: String,
++        private val file: (Context) -> File,
++        private val derive: suspend () -> ByteArray,
++        private val refusal: (String) -> Exception,
++    ) {
++        PLACES(
++            "places",
++            "History and bookmarks",
++            "Your history and bookmarks",
++            { File(it.filesDir, "places.sqlite") },
++            EncriDatabaseKeys::places,
++            { PlacesApiException.UnexpectedPlacesException(it) },
++        ),
++        LOGINS(
++            "logins",
++            "Saved logins",
++            "Your saved logins",
++            { it.getDatabasePath("logins2.sqlite") },
++            EncriDatabaseKeys::logins,
++            { LoginsApiException.UnexpectedLoginsApiException(it) },
++        ),
++        AUTOFILL(
++            "autofill",
++            "Saved cards and addresses",
++            "Your saved cards and addresses",
++            { it.getDatabasePath("autofill.sqlite") },
++            EncriDatabaseKeys::autofill,
++            { AutofillApiException.SqlException(it) },
++        ),
++        ;
++
++        internal fun path(context: Context): File = file(context)
++
++        internal suspend fun key(): ByteArray = derive()
++
++        internal fun refused(): Exception = refusal("$label is kept as it is, at the user's word, and not opened")
++    }
++
++    /** An answer to a question, by the label of its button. */
++    enum class Answer(internal val label: String) {
++        REPAIR("Repair"),
++        DELETE("Delete"),
++        KEEP("Keep"),
++        GO_ON("Go on without them"),
++        OK("OK"),
++    }
++
++    /** A question for [EncriStoresActivity]: up to three answers, the first the alert's positive button. */
++    internal class Question(
++        val title: String,
++        val message: String,
++        val answers: List<Answer>,
++    )
++
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++    private val decisions = ConcurrentHashMap<Store, Deferred<Unit>>()
++    private val kept = ConcurrentHashMap.newKeySet<Store>()
++    private val asking = Mutex()
++    private var pending: Pair<Question, CompletableDeferred<Answer>>? = null
++
++    /**
++     * The key [store]'s database is sealed with, once the database is known to open, or the user has said what to do
++     * with it. Its store asks for it when it first opens its database, and waits. For a database the user kept, it
++     * throws what a failed open of the store's own would, every time it is asked in this process.
++     */
++    suspend fun key(
++        context: Context,
++        store: Store,
++    ): ByteArray {
++        val app = context.applicationContext
++        // Its own scope's, not the store's: a store's call cancelled mid-question leaves the question to the next. A
++        // decision that failed is not kept: the store's key is asked for again, as it was before there were questions.
++        val decision = decisions.computeIfAbsent(store) { scope.async { decide(app, store) } }
++        try {
++            decision.await()
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Exception) {
++            decisions.remove(store, decision)
++            Log.i(TAG, "stores ${store.label} not decided: ${e.message}")
++        }
++        if (store in kept) throw store.refused()
++        return store.key()
++    }
++
++    private suspend fun decide(
++        context: Context,
++        store: Store,
++    ) {
++        val path = store.path(context)
++        val state = check(context, store) ?: return
++        Log.i(TAG, "stores ${store.label} state=$state")
++        var repairFailed: String? = null
++        while (true) {
++            val question = question(store, state, repairFailed) ?: return
++            when (ask(store, question)) {
++                Answer.DELETE -> {
++                    delete(path)
++                    Log.i(TAG, "stores ${store.label} deleted")
++                    return
++                }
++                Answer.REPAIR -> {
++                    val repaired = withKey(store) { key -> runCatching { sealedDatabaseRepair(path.path, key) } }
++                    repaired.onSuccess { r ->
++                        Log.i(
++                            TAG,
++                            "stores ${store.label} repaired tables=${r.tables} rows=${r.rows} " +
++                                "unreadable=${r.unreadablePages} dangling=${r.danglingRows}",
++                        )
++                        ask(
++                            store,
++                            Question(
++                                store.title,
++                                "${store.subject} are repaired: ${r.rows} rows in ${r.tables} tables are kept. " +
++                                    "${r.unreadablePages} of their pages could not be read, and what those held is " +
++                                    "lost, with ${r.danglingRows} rows that referred to it.",
++                                listOf(Answer.OK),
++                            ),
++                        )
++                        return
++                    }
++                    repaired.onFailure { e ->
++                        Log.i(TAG, "stores ${store.label} repair failed: ${e.message}")
++                        repairFailed = e.message ?: e.javaClass.simpleName
++                    }
++                }
++                else -> {
++                    kept.add(store)
++                    Log.i(TAG, "stores ${store.label} kept")
++                    return
++                }
++            }
++        }
++    }
++
++    /**
++     * What the check finds of [store]'s database, or null if it could not say: the store then opens it as it would.
++     * How long it took, and the database's size, are logged.
++     */
++    private suspend fun check(
++        context: Context,
++        store: Store,
++    ): SealedDatabaseState? =
++        withKey(store) { key ->
++            val path = store.path(context)
++            val started = SystemClock.elapsedRealtime()
++            runCatching { sealedDatabaseCheck(path.path, key) }
++                .onFailure { Log.i(TAG, "stores ${store.label} check failed: ${it.message}") }
++                .getOrNull()
++                .also {
++                    val took = SystemClock.elapsedRealtime() - started
++                    val bytes = path.length() + File(path.path + "-wal").length()
++                    Log.i(TAG, "stores ${store.label} checked in ${took}ms, $bytes bytes with its log")
++                }
++        }
++
++    private fun question(
++        store: Store,
++        state: SealedDatabaseState,
++        repairFailed: String?,
++    ): Question? {
++        val gone = "Sync is off, so nothing deleted or lost comes back."
++        return when (state) {
++            SealedDatabaseState.MISSING, SealedDatabaseState.OPENS -> null
++            SealedDatabaseState.DAMAGED ->
++                if (repairFailed == null) {
++                    Question(
++                        store.title,
++                        "${store.subject} do not open: some of their pages are damaged.\n\n" +
++                            "Repair keeps what can still be read, and loses the rest. Delete starts them again " +
++                            "empty. Keep leaves them as they are, and the browser goes on without them, until you " +
++                            "are asked again at the next start.\n\n$gone",
++                        listOf(Answer.REPAIR, Answer.DELETE, Answer.KEEP),
++                    )
++                } else {
++                    Question(
++                        store.title,
++                        "${store.subject} could not be repaired ($repairFailed), and are as they were.\n\n" +
++                            "Delete starts them again empty. Keep leaves them as they are, and the browser goes on " +
++                            "without them, until you are asked again at the next start.\n\n$gone",
++                        listOf(Answer.DELETE, Answer.KEEP),
++                    )
++                }
++            SealedDatabaseState.WRONG_KEY ->
++                Question(
++                    store.title,
++                    "${store.subject} are sealed under a key that is not theirs, so they do not open. They are kept " +
++                        "as they are, never deleted, and the browser goes on without them.",
++                    listOf(Answer.GO_ON),
++                )
++            SealedDatabaseState.IN_THE_CLEAR ->
++                Question(
++                    store.title,
++                    "${store.subject} are stored unencrypted, which the browser does not open.\n\n" +
++                        "Delete starts them again empty. Keep leaves them as they are, and the browser goes on " +
++                        "without them, until you are asked again at the next start.\n\n$gone",
++                    listOf(Answer.DELETE, Answer.KEEP),
++                )
++        }
++    }
++
++    /** Shows [question] about [store] once the questions before it are answered, and waits for its answer. */
++    private suspend fun ask(
++        store: Store,
++        question: Question,
++    ): Answer =
++        asking.withLock {
++            Log.i(TAG, "stores ${store.label} asks: ${question.answers.joinToString(" ")}")
++            val answer = CompletableDeferred<Answer>()
++            synchronized(this) { pending = question to answer }
++            EncriUnlock.fromForeground { from -> from.startActivity(Intent(from, EncriStoresActivity::class.java)) }
++            answer.await().also {
++                synchronized(this) { pending = null }
++                Log.i(TAG, "stores ${store.label} answered=$it")
++            }
++        }
++
++    /** The question [EncriStoresActivity] is to show, if one waits. */
++    @Synchronized
++    internal fun question(): Question? = pending?.first
++
++    /** What [EncriStoresActivity] was answered to [question]: never taken for a later question's answer. */
++    @Synchronized
++    internal fun answer(
++        question: Question,
++        answer: Answer,
++    ) {
++        pending?.takeIf { it.first === question }?.second?.complete(answer)
++    }
++
++    /** A database's files, deleted: it, its log, its log's index, its journal, and a repair a crash left. */
++    private fun delete(path: File) {
++        val suffixes = listOf("", "-wal", "-shm", "-journal")
++        for (suffix in suffixes + suffixes.map { ".repair$it" }) {
++            val file = File(path.path + suffix)
++            if (file.exists() && !file.delete()) Log.i(TAG, "stores could not delete ${file.name}")
++        }
++    }
++
++    private suspend inline fun <T> withKey(
++        store: Store,
++        use: (ByteArray) -> T,
++    ): T {
++        val key = store.key()
++        try {
++            return use(key)
++        } finally {
++            key.fill(0)
++        }
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStoresActivity.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStoresActivity.kt
+new file mode 100644
+index 0000000000..6525417daa
+--- /dev/null
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStoresActivity.kt
+@@ -0,0 +1,66 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
++
++package org.mozilla.fenix.encri
++
++import android.app.Activity
++import android.app.AlertDialog
++import android.content.DialogInterface
++import android.os.Bundle
++
++/**
++ * Shows [EncriStores]' question about a sealed database that does not open, as an alert of its own over the browser,
++ * which ends only with an answer. One that ends before, as its task is taken away, is answered Keep, which changes
++ * nothing. Its buttons take no tap for its first second: a question can follow another with Delete where the last
++ * one's button was, and a second tap meant for that one would answer this.
++ */
++class EncriStoresActivity : Activity() {
++    private var shown: AlertDialog? = null
++    private var asked: EncriStores.Question? = null
++    private var answered = false
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        val question = EncriStores.question()
++        if (question == null) {
++            finish()
++            return
++        }
++        asked = question
++        val buttons =
++            listOf(DialogInterface.BUTTON_POSITIVE, DialogInterface.BUTTON_NEGATIVE, DialogInterface.BUTTON_NEUTRAL)
++        shown =
++            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
++                .setTitle(question.title)
++                .setMessage(question.message)
++                .setCancelable(false)
++                .create()
++                .apply {
++                    question.answers.zip(buttons).forEach { (answer, button) ->
++                        setButton(button, answer.label) { _, _ -> reply(answer) }
++                    }
++                    show()
++                    val shownButtons = buttons.mapNotNull { getButton(it) }
++                    shownButtons.forEach { it.isEnabled = false }
++                    window?.decorView?.postDelayed({ shownButtons.forEach { it.isEnabled = true } }, GUARD_MILLIS)
++                }
++    }
++
++    private fun reply(answer: EncriStores.Answer) {
++        if (answered) return
++        answered = true
++        asked?.let { EncriStores.answer(it, answer) }
++        finish()
++    }
++
++    override fun onDestroy() {
++        shown?.dismiss()
++        if (isFinishing) reply(EncriStores.Answer.KEEP)
++        super.onDestroy()
++    }
++
++    private companion object {
++        const val GUARD_MILLIS = 1000L
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
+index 58490bf3b7..277e9b44fd 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
+@@ -37,6 +37,7 @@ object EncriUnlock {
+     private var installed = false
+     private var waitingForForeground = false
+     private var pending: CompletableDeferred<Boolean>? = null
++    private val others = mutableListOf<(Activity) -> Unit>()
+ 
+     /** Follows the browser's activities, from the application's start: there is one to start the screens from. */
+     @Synchronized
+@@ -62,6 +63,17 @@ object EncriUnlock {
+         return request.await()
+     }
+ 
++    /**
++     * Runs [start] on the main thread with whichever of the browser's activities is in the foreground, or with the
++     * next one to come there, as encri's screens are started: for the browser's own prompts ([EncriStores]).
++     */
++    fun fromForeground(start: (Activity) -> Unit) {
++        main.post {
++            val from = synchronized(this) { resumed?.get().also { if (it == null) others.add(start) } }
++            if (from != null) start(from)
++        }
++    }
++
+     /** What [EncriUnlockActivity] found once encri's screens were done. */
+     @Synchronized
+     internal fun answer(open: Boolean) {
+@@ -110,15 +122,21 @@ object EncriUnlock {
+         }
+ 
+         override fun onActivityResumed(activity: Activity) {
+-            val ours = activity is EncriUnlockActivity
++            val ours = activity is EncriUnlockActivity || activity is EncriStoresActivity
++            var waiting = emptyList<(Activity) -> Unit>()
+             val show =
+                 synchronized(EncriUnlock) {
+                     resumed = WeakReference(activity)
++                    if (!ours) {
++                        waiting = others.toList()
++                        others.clear()
++                    }
+                     (waitingForForeground && !ours).also {
+                         if (it) waitingForForeground = false
+                     }
+                 }
+             if (show) show()
++            waiting.forEach { it(activity) }
+         }
+ 
+         override fun onActivityPaused(activity: Activity) {
+-- 
+2.47.3
+

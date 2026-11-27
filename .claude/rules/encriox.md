@@ -5,6 +5,8 @@ paths:
   - "scripts/fetch"
   - "scripts/build"
   - "scripts/mozconfig"
+  - "scripts/ci/**"
+  - "config/**"
   - "LICENSE"
 ---
 
@@ -13,29 +15,41 @@ paths:
 encriox itself, as against the spikes: `firefox-release` names the Firefox release it is built on, the tag and its
 commit (W9); `patches/` is its series on that tag; `scripts/fetch` makes a shallow checkout of the tag with the series
 committed on a branch of its own, `encriox`; and `scripts/build` compiles it with `scripts/mozconfig`, Gecko and
-application-services' megazord from the checkout and Fenix's debug APK against them, as stage 3's spike does (W26).
-`LICENSE` is here too. This brief is level 1; full records are in `docs/decisions/`.
+application-services' megazord from the checkout, then Fenix against them, debug or encriox's own release type, with
+encri-api's client from source (W26, W30). `config/encri-api.pin` names the encri-api commit it is built against, and
+`scripts/ci/encri-api` puts a checkout there or says whether it is, as the companions' does. `LICENSE` is here too.
+This brief is level 1; full records are in `docs/decisions/`.
 
 ## What the series holds
 
-Seven patches: stage 3's sealing of application-services' databases, with the spike's fixes folded in, and stage 1's
-fix that lets a debug build start on the G6 (W26):
+Nineteen patches on Firefox 161.0 (W30): stage 3's sealing, encriox's build type and package, its Gecko prefs, the
+spikes' patches that are encriox's, rewritten without the gate, and its name:
 
-| Patch | What it carries | From the spikes, stage 3's but where said |
+| Patch | What it carries | From the spikes |
 |---|---|---|
-| 0001 | obfsvfs in sql-support: each page sealed with AES-256-GCM, the key by a handle, a check of the key | 0001, 0005, 0008 (W21, W24) |
-| 0002 | a sealed open in places, the logins and autofill, with their Kotlin bindings | 0002 |
-| 0003 | a database key for Android Components' places, logins and autofill stores | 0003, on the release |
-| 0004 | SQLite's recovery compiled into the megazord, and `sqlite_dbpage` in its SQLite | 0010 (W25) |
-| 0005 | obfsvfs's check and repair of a sealed database | 0011, 0016's repair |
-| 0006 | places carrying the check and the repair to Kotlin, for all three databases | 0012, 0016's places |
+| 0001 | obfsvfs in sql-support: each page sealed with AES-256-GCM, the key by a handle, a check of the key | stage 3's 0001, 0005, 0008 (W21, W24) |
+| 0002 | a sealed open in places, the logins and autofill, with their Kotlin bindings | stage 3's 0002 |
+| 0003 | a database key for Android Components' places, logins and autofill stores | stage 3's 0003, on the release |
+| 0004 | SQLite's recovery compiled into the megazord, and `sqlite_dbpage` in its SQLite | stage 3's 0010 (W25) |
+| 0005 | obfsvfs's check and repair of a sealed database, with W28's two fixes | stage 3's 0011, 0016's repair |
+| 0006 | places carrying the check and the repair to Kotlin, for all three databases | stage 3's 0012, 0016's places |
 | 0007 | Fenix's StrictMode listener ignoring LG's resource preloading, which killed the debug build | stage 1's 0004 |
+| 0008 | Fenix's release type encriox's, `com.systemhalted.encriox`, with no `sharedUserId`; debug `….debug` | none (W8, W30) |
+| 0009 | QuotaManager recording an origin's encryption | stage 2's 0001 (W13) |
+| 0010 | SQLite encryption on by default, unlocked, so the launch guard and the session agree | stage 2's 0002, 0004 |
+| 0011 | Lockstore's other switches, a private tab's media in memory, no login offered from a private tab | stage 2's config |
+| 0012 | the embedder's secret for the profile's keys, every store following it, Lockstore's log truncated | stage 2's 0005, 0007, 0009 (W14) |
+| 0013 | encri-api's client from source into Fenix; minSdk 27 | stage 1's 0001, stage 2's 0003 |
+| 0014 | `.encriox.key` in the vault, the unlock at start, Gecko's secret, the close at a lock, the foreground service | stage 1's 0010, 0016; stage 2's 0006, 0010, 0012; stage 3's 0019 |
+| 0015 | the logins' and the cards' keys sealed with encriox's key, and the stores' wait on themselves fixed | stage 1's 0015, 0017 to 0019 |
+| 0016 | places', the logins' and autofill's database keys, and the prompt at start | stage 3's 0004, 0013 to 0017 |
+| 0017 | downloads into the vault, whole or not at all | stage 1's 0003, 0008, 0020 |
+| 0018 | a private tab's thumbnail in memory | stage 1's 0013, 0014 |
+| 0019 | encriox's name in Fenix and in Gecko's unofficial brand | none (W30) |
 
-**Nothing of Fenix's is changed yet** but that: the app is Fenix's own debug build, `org.mozilla.fenix.debug`, which
-gives no store a key, so places', the logins' and autofill's databases are in the clear, and history and bookmarks are
-on, as Fenix has them (W26). The keys, from `.encriox.key`, and the prompt at start come with the spikes' patches that
-are encriox's (`ROADMAP.md`, item 6). Until then a build of the series is checked, never used: W22's point 3 allows
-nothing in the clear at rest.
+**The gate stays in the spikes**, with the loopback server, every tab private, the benches and the StrictMode that
+never kills. **What is still Fenix's**: its icons, its strings that name Firefox or Mozilla's services, Mozilla's
+services themselves, its records of pages, and the About screen's line (`ROADMAP.md`, item 6).
 
 ## Rules that hold here
 
@@ -43,7 +57,7 @@ nothing in the clear at rest.
   again, then commit them here; never edit a `.patch` by hand:
 
   ```sh
-  git -C <checkout> format-patch -o "$PWD/patches" --no-numbered --zero-commit FIREFOX_160_0_RELEASE
+  git -C <checkout> format-patch -o "$PWD/patches" --no-numbered --zero-commit FIREFOX_161_0_RELEASE..encriox
   ```
 
 - **One change to a patch** (W9, flag 1): a spike's patch and the fixes measured after it are carried as one, and the
@@ -67,6 +81,11 @@ nothing in the clear at rest.
 - **A build from another environment configures again**, and may compile all of Gecko again: `config.status` older
   than the objdir's `.mozconfig.json`, which keeps the last build's environment, made W28's first prefix take 60
   minutes on an objdir already built.
+- **AGP's incremental merge of Java resources fails once Fenix's classpath changes**, *Unknown file: com/sun/jna/
+  darwin-x86-64/libjnidispatch.jnilib*, though the file merged before: encri-client's coming did it at 0013 (W30).
+  `build` removes the merge's state before each Gradle run.
+- **`format-patch` with a tag alone writes up to HEAD**, which a prefix's build leaves detached: name the branch
+  (above), or `patches/` holds part of the series (W30).
 - **`fetch` reads `patches/` only once its clone is done**, minutes in: a series written meanwhile is the one it
   applies (W26).
 - **Cargo takes a vendored crate as it was built last, by its version alone** (W25): an objdir built before patch 0004
@@ -83,6 +102,9 @@ nothing in the clear at rest.
 
 ## Measured, not assumed
 
+- **The series on 161.0** (W30): a clone of 11 minutes; 160's seven patches applied with `git am`, unchanged, in 41
+  seconds; the release alone built in 80 minutes, then every prefix in 1 to 10; the tip on the G6 opened through
+  encri's consent and made its three databases sealed.
 - **`fetch` took 17 minutes** from GitHub, a 1.0 GB pack, and the checkout is 6.1 GB; **the first build 80 minutes**,
   73 of them mach's, Gecko and the megazord, and 7 Gradle's, for an objdir of 12 GB; a change to Fenix alone, 5 (W26).
   Every prefix of the series, the release alone first, built in turn in 22 minutes.
@@ -106,6 +128,7 @@ nothing in the clear at rest.
 | W22 | Nothing in the clear at rest (point 3) |
 | W26 | The series begins: the layout, and stage 3's sealing as six patches |
 | W28 | The series builds again; a damaged header is damage; a stopped repair is finished; what a tag says |
+| W30 | The series on 161.0, nineteen patches: a build type and package, prefs, the spikes' patches, the name |
 
 ## Open here
 

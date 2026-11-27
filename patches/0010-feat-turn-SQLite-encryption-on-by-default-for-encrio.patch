@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 20:33:29 +0000
+Subject: [PATCH] feat: turn SQLite encryption on by default, for encriox
+
+Lockstore's SQLite switch, security.storage.encryption.sqlite.enabled,
+puts every database of the profile through obfsvfs but NSS's and
+Lockstore's own. all.js locked it off, so no default could turn it on
+(encriox W12), and the launch guard (nsAppRunner.cpp,
+CheckEncryptionCompatibility) reads it in XRE_mainStartup, before
+Preferences starts, so it sees the YAML's value and no other: a profile
+a default from elsewhere encrypted is refused at its next start (W13).
+It is unlocked, and on in the YAML, so that the guard and the session
+agree. An embedder's default can still turn it off, for a profile of
+one session.
+
+The stage 2 spike's patches 0002 and 0004, as one (encriox W13, W17).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ modules/libpref/init/StaticPrefList.yaml | 7 ++++++-
+ modules/libpref/init/all.js              | 7 -------
+ tools/lint/libpref/__init__.py           | 1 -
+ 3 files changed, 6 insertions(+), 9 deletions(-)
+
+diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
+index 233832b2af..9ec895ccfe 100644
+--- a/modules/libpref/init/StaticPrefList.yaml
++++ b/modules/libpref/init/StaticPrefList.yaml
+@@ -19881,9 +19881,14 @@
+ # via obfsvfs; enabling without the rest of the key-management stack will
+ # corrupt profiles by reopening existing unencrypted databases expecting
+ # ciphertext. Read at Connection::initialize, not hot-reloadable.
++# encriox (W13, W17): on by default, and not locked. The launch guard
++# (nsAppRunner.cpp) reads it before Preferences starts, so it sees this value
++# and nothing else, and refuses a profile that a value from elsewhere
++# encrypted; an embedder's default can still turn it off, for a profile of
++# one session.
+ - name: security.storage.encryption.sqlite.enabled
+   type: RelaxedAtomicBool
+-  value: false
++  value: true
+   mirror: always
+ 
+ - name: security.tls13.aes_128_gcm_sha256
+diff --git a/modules/libpref/init/all.js b/modules/libpref/init/all.js
+index e4c8b4986f..e94b43da96 100644
+--- a/modules/libpref/init/all.js
++++ b/modules/libpref/init/all.js
+@@ -3996,13 +3996,6 @@ pref("dom.postMessage.sharedArrayBuffer.bypassCOOP_COEP.insecure.enabled", false
+ pref("dom.postMessage.sharedArrayBuffer.bypassCOOP_COEP.insecure.enabled", false, locked);
+ #endif
+ 
+-// Locked so end users cannot toggle SQLite encryption from about:config or
+-// user.js. Enterprise policies (Preferences allowlist) and our keystore
+-// auto-recovery use the unlock/setDefault/relock dance to override.
+-// Defined in StaticPrefList.yaml; locked here because the YAML has no
+-// "locked" attribute.
+-pref("security.storage.encryption.sqlite.enabled", false, locked);
+-
+ // Preferences for the form autofill toolkit component.
+ // The truthy values of "extensions.formautofill.addresses.available"
+ // is "on" and "detect",
+diff --git a/tools/lint/libpref/__init__.py b/tools/lint/libpref/__init__.py
+index b8d255a795..138f77ddc9 100644
+--- a/tools/lint/libpref/__init__.py
++++ b/tools/lint/libpref/__init__.py
+@@ -22,7 +22,6 @@ IGNORE_PREFS = {
+     "dom.postMessage.sharedArrayBuffer.bypassCOOP_COEP.insecure.enabled",  # NOQA: E501; Uses the 'locked' attribute.
+     "extensions.backgroundServiceWorker.enabled",  # NOQA: E501; Uses the 'locked' attribute.
+     "general.smoothScroll",  # Uses the 'sticky` attribute.
+-    "security.storage.encryption.sqlite.enabled",  # NOQA: E501; Uses the 'locked' attribute.
+ }
+ 
+ # A regular expression to match preference names and values from js preference
+-- 
+2.47.3
+

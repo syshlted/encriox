@@ -3,18 +3,29 @@
 # License, v. 2.0. If a copy of the MPL was not distributed with this
 # file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-# Builds encriox's debug APK from a checkout `fetch` made: Gecko and application-services' megazord compiled from it,
-# then Fenix against that GeckoView and those components, with this directory's mozconfig.
+# Builds encriox's APK from a checkout `fetch` made: Gecko and application-services' megazord compiled from it, then
+# Fenix against that GeckoView and those components, with this directory's mozconfig and encri-api's client from
+# source, from the checkout ENCRI_API_DIR names, ../encri-api beside this repository by default (W30).
 #
-#   scripts/build <firefox checkout>
+#   scripts/build <firefox checkout> [debug | release]
 #
-# The checkout, its objdir and mach's state, with the toolchains it bootstraps, belong on the drive for large builds
-# (W7); the state goes beside the checkout unless MOZBUILD_STATE_PATH says otherwise. The APKs are under
-# <firefox checkout>/obj-encriox/gradle/build/mobile/android/fenix/app/outputs/apk/debug/.
+# `debug` is com.systemhalted.encriox.debug, and `release` encriox's own type, com.systemhalted.encriox, minified and
+# unsigned, for the key machine to sign (W30, encri D141). The checkout, its objdir and mach's state, with the
+# toolchains it bootstraps, belong on the drive for large builds (W7); the state goes beside the checkout unless
+# MOZBUILD_STATE_PATH says otherwise. The APKs are under
+# <firefox checkout>/obj-encriox/gradle/build/mobile/android/fenix/app/outputs/apk/<debug|release>/.
+# Run no other Gradle build in the suite at the same time: this one includes encri-api, as the companions' do.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-firefox=$(cd "${1:?usage: build <firefox checkout>}" && pwd)
+firefox=$(cd "${1:?usage: build <firefox checkout> [debug | release]}" && pwd)
+case ${2:-debug} in
+    debug) task=fenix:assembleDebug ;;
+    # Unsigned: Fenix's release template signs with the debug key unless told not to.
+    release) task="fenix:assembleRelease -PdisableDebugSigning" ;;
+    *) echo "usage: build <firefox checkout> [debug | release]" >&2; exit 2 ;;
+esac
+encri_api=$(cd "${ENCRI_API_DIR:-$here/../../encri-api}" && pwd)
 . "$here/../firefox-release"
 
 git -C "$firefox" merge-base --is-ancestor "$FIREFOX_COMMIT" HEAD 2>/dev/null ||
@@ -25,6 +36,8 @@ series=$([ ! -e "$1" ] || cat "$@" | git -C "$firefox" patch-id --stable | cut -
 checkout=$(git -C "$firefox" format-patch --stdout "$FIREFOX_COMMIT..HEAD" | git -C "$firefox" patch-id --stable | cut -d' ' -f1)
 [ "$series" = "$checkout" ] && git -C "$firefox" diff --quiet HEAD ||
     echo "build: warning: $firefox holds a series or a change that is not patches/ as it is, and builds it" >&2
+"$here/ci/encri-api" check "$encri_api" >/dev/null ||
+    echo "build: warning: $encri_api is not encri-api at config/encri-api.pin, and is built with it" >&2
 
 export MOZCONFIG="$here/mozconfig"
 export MOZBUILD_STATE_PATH="${MOZBUILD_STATE_PATH:-$(dirname "$firefox")/mozbuild}"
@@ -42,5 +55,10 @@ export PATH="$MOZBUILD_STATE_PATH/rustc/bin:$PATH"
 
 cd "$firefox"
 ./mach --no-interactive build
+# AGP's incremental merge of Java resources fails, "Unknown file: com/sun/jna/…", once Fenix's classpath has changed
+# since the last build, as encri-client's coming did (W30): it merges them again, whole, in seconds.
+rm -rf obj-encriox/gradle/build/mobile/android/fenix/app/intermediates/merged_java_res \
+    obj-encriox/gradle/build/mobile/android/fenix/app/intermediates/incremental/*-mergeJavaRes
 # From the root build, where :geckoview is a project, so that Android Components takes this checkout's GeckoView.
-./mach --no-interactive gradle --console=plain fenix:assembleDebug
+# shellcheck disable=SC2086 # $task is a task and its flags.
+./mach --no-interactive gradle --console=plain -Pencri.api.dir="$encri_api" $task

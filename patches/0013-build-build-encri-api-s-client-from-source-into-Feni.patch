@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 20:36:09 +0000
+Subject: [PATCH] build: build encri-api's client from source into Fenix, for
+ encriox
+
+encriox reaches the vault through encri-api (encriox W1), built from
+source, as encri's companions build it (encri D126): the root Gradle
+build, which builds Fenix against this checkout's GeckoView, includes
+the encri-api checkout `encri.api.dir` names, and Fenix depends on
+encri-client, whose project Gradle substitutes for its coordinates.
+Fenix's minSdk is encri's floor, 27, which encri-client declares.
+Nothing uses the client yet.
+
+The stage 1 spike's patch 0001, its Fenix half, and the stage 2 spike's
+0003, as one (encriox W13).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mobile/android/fenix/app/build.gradle | 5 ++++-
+ settings.gradle                       | 7 +++++++
+ 2 files changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 692abb3006..39ce92cb96 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -49,7 +49,8 @@ android {
+ 
+         // encriox's package (encriox W8): the release type's, with the debug type's beside it.
+         applicationId "com.systemhalted.encriox"
+-        minSdk config.minSdkVersion
++        // encri's floor (encri D14), which encri-client declares: below it there is no encri to reach.
++        minSdk 27
+         targetSdk config.targetSdkVersion
+         versionCode 1
+         versionName Config.generateDebugVersionName()
+@@ -631,6 +632,8 @@ dependencies {
+     implementation libs.google.material
+     implementation libs.installreferrer
+     implementation libs.kotlinx.coroutines
++    // encriox's way into the vault, built from source by the included encri-api build (settings.gradle).
++    implementation "com.systemhalted.encri:encri-client:0.1.0-SNAPSHOT"
+     implementation libs.kotlinx.serialization.json
+     implementation libs.mozilla.glean
+     implementation libs.play.review
+diff --git a/settings.gradle b/settings.gradle
+index ef34933d89..4d0357450f 100644
+--- a/settings.gradle
++++ b/settings.gradle
+@@ -62,6 +62,13 @@ if (!gradle.mozconfig.substs.MOZ_ANDROID_SUBPROJECT || gradle.mozconfig.substs.M
+     project(':fenix:longfox').projectDir = new File("${gradle.mozconfig.topsrcdir}/mobile/android/fenix/app/longfox")
+     include ':fenix:benchmark'
+     project(':fenix:benchmark').projectDir = new File("${gradle.mozconfig.topsrcdir}/mobile/android/fenix/benchmark")
++    // encri-api, from source, as encri's companions build it (encri D126; encriox W13): Gradle substitutes its
++    // encri-client project for the coordinates Fenix names. `encri.api.dir` says where the checkout is, and
++    // encriox's scripts/build always gives it; mach's own Gradle runs name none, and build no Fenix.
++    def encriApiDir = providers.gradleProperty("encri.api.dir").getOrNull()
++    if (encriApiDir != null) {
++        includeBuild(encriApiDir)
++    }
+ }
+ if (!gradle.mozconfig.substs.MOZ_ANDROID_SUBPROJECT || gradle.mozconfig.substs.MOZ_ANDROID_SUBPROJECT == "focus") {
+     include ':focus-android'
+-- 
+2.47.3
+

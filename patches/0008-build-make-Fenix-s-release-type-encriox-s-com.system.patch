@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 20:19:59 +0000
+Subject: [PATCH] build: make Fenix's release type encriox's,
+ com.systemhalted.encriox
+
+encriox's own build type (encriox W8, W17) is Fenix's release type,
+from its release template: minified, Gecko optimised, and built as
+com.systemhalted.encriox, its deep links under encriox:, without the
+sharedUserId Firefox's release and beta keep for good, which encriox
+never had, so its own manifest overlay goes. The debug type beside it is
+com.systemhalted.encriox.debug. Fenix keys its version codes, Nimbus and
+its release channel on the release type's name, so it is that type made
+encriox's, not one of its own beside it.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mobile/android/fenix/app/build.gradle          | 18 ++++++------------
+ .../fenix/app/src/release/AndroidManifest.xml  | 16 ----------------
+ 2 files changed, 6 insertions(+), 28 deletions(-)
+ delete mode 100644 mobile/android/fenix/app/src/release/AndroidManifest.xml
+
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 09fbed05d1..692abb3006 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -47,7 +47,8 @@ android {
+             arg("room.schemaLocation", "$projectDir/schemas".toString())
+         }
+ 
+-        applicationId "org.mozilla"
++        // encriox's package (encriox W8): the release type's, with the debug type's beside it.
++        applicationId "com.systemhalted.encriox"
+         minSdk config.minSdkVersion
+         targetSdk config.targetSdkVersion
+         versionCode 1
+@@ -110,7 +111,7 @@ android {
+         debug {
+             shrinkResources = false
+             minifyEnabled = false
+-            applicationIdSuffix ".fenix.debug"
++            applicationIdSuffix ".debug"
+             resValue "bool", "IS_DEBUG", "true"
+             pseudoLocalesEnabled = true
+         }
+@@ -140,20 +141,13 @@ android {
+                     "deepLinkScheme": deepLinkSchemeValue,
+             ])
+         }
++        // encriox's own build type (encriox W8, W17): Fenix's release template, minified and Gecko optimised, as
++        // com.systemhalted.encriox, and without the sharedUserId Firefox keeps for good, which encriox never had.
+         release releaseTemplate >> {
+             buildConfigField "boolean", "USE_RELEASE_VERSIONING", "true"
+-            applicationIdSuffix ".firefox"
+-            def deepLinkSchemeValue = "fenix"
++            def deepLinkSchemeValue = "encriox"
+             buildConfigField "String", "DEEP_LINK_SCHEME", "\"$deepLinkSchemeValue\""
+             manifestPlaceholders.putAll([
+-                    // This release type is meant to replace Firefox (Release channel) and therefore needs to inherit
+-                    // its sharedUserId for all eternity. See:
+-                    // https://searchfox.org/mozilla-esr68/search?q=moz_android_shared_id&case=false&regexp=false&path=
+-                    // Shipping an app update without sharedUserId can have
+-                    // fatal consequences. For example see:
+-                    //  - https://issuetracker.google.com/issues/36924841
+-                    //  - https://issuetracker.google.com/issues/36905922
+-                    "sharedUserId": "org.mozilla.firefox.sharedID",
+                     "deepLinkScheme": deepLinkSchemeValue,
+             ])
+         }
+diff --git a/mobile/android/fenix/app/src/release/AndroidManifest.xml b/mobile/android/fenix/app/src/release/AndroidManifest.xml
+deleted file mode 100644
+index 9bd6cd2853..0000000000
+--- a/mobile/android/fenix/app/src/release/AndroidManifest.xml
++++ /dev/null
+@@ -1,16 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<!-- This Source Code Form is subject to the terms of the Mozilla Public
+-   - License, v. 2.0. If a copy of the MPL was not distributed with this
+-   - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+-
+-<!--
+-  sharedUserId: This release type is meant to replace Firefox (Release channel) and therefore needs to inherit
+-                its sharedUserId for all eternity. Shipping an app update without sharedUserId can have
+-                fatal consequences. For example see:
+-                - https://issuetracker.google.com/issues/36924841
+-                - https://issuetracker.google.com/issues/36905922
+--->
+-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+-    android:sharedUserId="${sharedUserId}"
+-    android:sharedUserMaxSdkVersion="32">
+-</manifest>
+-- 
+2.47.3
+

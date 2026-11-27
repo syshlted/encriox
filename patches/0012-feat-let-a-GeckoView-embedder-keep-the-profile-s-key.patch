@@ -1,0 +1,887 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 20:35:06 +0000
+Subject: [PATCH] feat: let a GeckoView embedder keep the profile's keys under
+ its secret
+
+encriox keeps Lockstore's keys under a secret from its vault's key, in
+place of a primary password (encriox W14). GeckoRuntimeSettings takes a
+ProfileSecretDelegate, which Gecko asks at startup, ahead of
+profile-do-change, on its own thread, so the app's main thread is never
+held. The secret unlocks the profile's password KEK, or makes it the
+first time, and every DEK still under a LocalKey is moved under it and
+the LocalKey dropped. The secret goes through neither the environment
+nor the extras, which GeckoView copies into every child process, and
+Gecko wipes the Java copy once it has its own. GeckoRuntime.lockProfile
+and unlockProfile lock and unlock the KEK mid-session.
+
+Each store reads its key under whichever KEK wraps it, where before
+SQLite's and the HTTP cache's asked under the LocalKey they made it
+under, by name, did not find a moved key, and the cookie store moved its
+database aside and the HTTP cache replaced its key, losing every entry;
+a new key goes under the password KEK once there is one, and a key that
+is there and locked is kept, never replaced. A database whose key is
+locked fails to open with NS_ERROR_FILE_ACCESS_DENIED, which no
+consumer takes for corruption, and a session whose keys were locked
+from startup does not use the disk cache. Lockstore's secure_delete
+truncates its write-ahead log, which kept every LocalKey it deleted,
+kek_bytes and all.
+
+The stage 2 spike's patches 0005, 0007 and 0009, as one (encriox W14).
+Mozilla is to be asked about the last two
+(upstream/lockstore-stores-after-kek-move,
+upstream/lockstore-wal-after-secure-delete).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ dom/quota/LockstoreStorageKeyProvider.cpp     |  20 ++-
+ .../org/mozilla/geckoview/GeckoRuntime.java   |  77 ++++++++
+ .../geckoview/GeckoRuntimeSettings.java       |  27 +++
+ .../geckoview/GeckoViewStartup.sys.mjs        |   5 +
+ .../geckoview/GeckoViewLockstore.sys.mjs      |  42 +++++
+ mobile/shared/modules/geckoview/moz.build     |   1 +
+ netwerk/cache2/CacheCrypto.cpp                |  69 ++++++--
+ netwerk/cache2/CacheFileIOManager.cpp         |  15 ++
+ security/lockstore/ProfileKek.cpp             | 166 ++++++++++++++++++
+ security/lockstore/ProfileKek.h               |   8 +
+ security/lockstore/lockstore_rs/Cargo.toml    |   2 +
+ security/lockstore/lockstore_rs/src/crypto.rs |  40 ++++-
+ storage/SQLiteEncryption.cpp                  |  74 ++++++--
+ 13 files changed, 509 insertions(+), 37 deletions(-)
+ create mode 100644 mobile/shared/modules/geckoview/GeckoViewLockstore.sys.mjs
+
+diff --git a/dom/quota/LockstoreStorageKeyProvider.cpp b/dom/quota/LockstoreStorageKeyProvider.cpp
+index 933ddf9522..fe940fafc1 100644
+--- a/dom/quota/LockstoreStorageKeyProvider.cpp
++++ b/dom/quota/LockstoreStorageKeyProvider.cpp
+@@ -10,6 +10,7 @@
+ 
+ #include "mozilla/dom/quota/DekNameCodec.h"
+ #include "mozilla/dom/quota/QuotaCommon.h"
++#include "mozilla/security/lockstore/ProfileKek.h"
+ #include "nsThreadUtils.h"
+ #include "nsXULAppAPI.h"
+ 
+@@ -59,11 +60,22 @@ nsresult LockstoreStorageKeyProvider::EnsureKek() {
+     return NS_OK;
+   }
+ 
+-  auto kekResult = mLockstore->DoCreateKek("local"_ns, ""_ns, ""_ns, 0);
+-  if (kekResult.isErr()) {
+-    return kekResult.unwrapErr();
++  // A new anchor goes under the profile's password KEK once an embedder's
++  // secret keeps the profile's keys (security/lockstore/ProfileKek.cpp,
++  // encriox), so that every origin's key needs it. Otherwise it goes
++  // under a LocalKey of QuotaManager's own.
++  QM_TRY_INSPECT(const bool& profileKek,
++                 mLockstore->DoKekExists(
++                     mozilla::security::lockstore::kProfilePasswordKek));
++  if (profileKek) {
++    mKekRef = mozilla::security::lockstore::kProfilePasswordKek;
++  } else {
++    auto kekResult = mLockstore->DoCreateKek("local"_ns, ""_ns, ""_ns, 0);
++    if (kekResult.isErr()) {
++      return kekResult.unwrapErr();
++    }
++    mKekRef = kekResult.unwrap();
+   }
+-  mKekRef = kekResult.unwrap();
+ 
+   nsresult rv =
+       mLockstore->DoCreateDek(kAnchorDek, mKekRef, /* extractable */ false,
+diff --git a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java
+index 0db7b0efdd..d357b94b01 100644
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java
+@@ -38,6 +38,7 @@ import java.io.FileNotFoundException;
+ import java.lang.annotation.Retention;
+ import java.lang.annotation.RetentionPolicy;
+ import java.util.ArrayList;
++import java.util.Arrays;
+ import java.util.List;
+ import java.util.Map;
+ import org.mozilla.gecko.Clipboard;
+@@ -296,6 +297,82 @@ public final class GeckoRuntime implements Parcelable {
+     return sRuntime;
+   }
+ 
++  /**
++   * Where Gecko asks for the secret the profile's Lockstore keys are kept under, in place of a
++   * primary password: encriox keeps them under a key from its vault (stage
++   * 2). Set with {@link GeckoRuntimeSettings.Builder#profileSecretDelegate}.
++   */
++  public interface ProfileSecretDelegate {
++    /**
++     * Called once, at startup, on Gecko's own thread and before the profile's databases open.
++     * Gecko waits for the answer, so this may block until the secret is held; the app's main
++     * thread is not held meanwhile.
++     *
++     * @return The secret, which Gecko wipes once it has a copy; or null to start with the
++     *     profile's keys locked, if they are already kept under a secret.
++     */
++    @AnyThread
++    @Nullable
++    byte[] onProfileSecret();
++  }
++
++  /**
++   * Asks the embedder for the profile's secret: null if it keeps no profile under one, empty if it
++   * has none to give this session.
++   */
++  @WrapForJNI(calledFrom = "gecko")
++  private static @Nullable byte[] takeProfileSecret() {
++    final GeckoRuntime runtime = sRuntime;
++    final ProfileSecretDelegate delegate =
++        runtime == null || runtime.mSettings == null
++            ? null
++            : runtime.mSettings.getProfileSecretDelegate();
++    if (delegate == null) {
++      return null;
++    }
++    try {
++      final byte[] secret = delegate.onProfileSecret();
++      return secret != null ? secret : new byte[0];
++    } catch (final RuntimeException e) {
++      Log.w(LOGTAG, "The profile secret's delegate failed", e);
++      return new byte[0];
++    }
++  }
++
++  @WrapForJNI(calledFrom = "gecko")
++  private static void wipeProfileSecret(final @NonNull byte[] secret) {
++    Arrays.fill(secret, (byte) 0);
++  }
++
++  /**
++   * Locks the profile's Lockstore keys, as encriox's spike did when its vault locked (W14). What
++   * Gecko has already opened keeps its keys; what opens next waits for {@link #unlockProfile}.
++   *
++   * @return A {@link GeckoResult} with whether the profile's keys are still unlocked.
++   */
++  @AnyThread
++  public @NonNull GeckoResult<Boolean> lockProfile() {
++    return EventDispatcher.getInstance().queryBoolean("GeckoView:Lockstore:Lock");
++  }
++
++  /**
++   * Unlocks the profile's Lockstore keys with the secret {@link ProfileSecretDelegate} gives, as
++   * encriox's spike did when its vault opened after Gecko started without it (W14).
++   *
++   * @param secret The secret, which the caller may wipe once this returns.
++   * @return A {@link GeckoResult} with whether the profile's keys are unlocked.
++   */
++  @AnyThread
++  public @NonNull GeckoResult<Boolean> unlockProfile(final @NonNull byte[] secret) {
++    final StringBuilder hex = new StringBuilder(secret.length * 2);
++    for (final byte b : secret) {
++      hex.append(Character.forDigit((b >> 4) & 0xf, 16)).append(Character.forDigit(b & 0xf, 16));
++    }
++    final GeckoBundle bundle = new GeckoBundle(1);
++    bundle.putString("secret", hex.toString());
++    return EventDispatcher.getInstance().queryBoolean("GeckoView:Lockstore:Unlock", bundle);
++  }
++
+   /**
+    * Called by mozilla::dom::ClientOpenWindow to retrieve the window id to use for a
+    * ServiceWorkerClients.openWindow() request.
+diff --git a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java
+index acb4392b50..3fadaae396 100644
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntimeSettings.java
+@@ -498,6 +498,21 @@ public final class GeckoRuntimeSettings extends RuntimeSettings {
+       return this;
+     }
+ 
++    /**
++     * Set where Gecko asks, once at startup, for the secret the profile's Lockstore keys are kept
++     * under (encriox W14). With none, the profile keeps no keys under a
++     * secret of the embedder's.
++     *
++     * @param delegate The {@link GeckoRuntime.ProfileSecretDelegate}, or null for none.
++     * @return The builder instance.
++     */
++    @AnyThread
++    public @NonNull Builder profileSecretDelegate(
++        final @Nullable GeckoRuntime.ProfileSecretDelegate delegate) {
++      getSettings().mProfileSecretDelegate = delegate;
++      return this;
++    }
++
+     /**
+      * Enables GeckoView and Gecko Logging. Logging is on by default. Does not control all logging
+      * in Gecko. Logging done in Java code must be stripped out at build time.
+@@ -862,6 +877,7 @@ public final class GeckoRuntimeSettings extends RuntimeSettings {
+   /* package */ Class<? extends Service> mCrashHandler;
+   /* package */ String[] mRequestedLocales;
+   /* package */ ExperimentDelegate mExperimentDelegate;
++  /* package */ GeckoRuntime.ProfileSecretDelegate mProfileSecretDelegate;
+ 
+   /**
+    * Attach and commit the settings to the given runtime.
+@@ -916,6 +932,7 @@ public final class GeckoRuntimeSettings extends RuntimeSettings {
+     mRequestedLocales = settings.mRequestedLocales;
+     mConfigFilePath = settings.mConfigFilePath;
+     mExperimentDelegate = settings.mExperimentDelegate;
++    mProfileSecretDelegate = settings.mProfileSecretDelegate;
+   }
+ 
+   /* package */ void commit() {
+@@ -1870,6 +1887,16 @@ public final class GeckoRuntimeSettings extends RuntimeSettings {
+     return mExperimentDelegate;
+   }
+ 
++  /**
++   * Get where Gecko asks for the secret the profile's Lockstore keys are kept under, if anywhere.
++   *
++   * @return The {@link GeckoRuntime.ProfileSecretDelegate} set on this runtime.
++   */
++  @AnyThread
++  public @Nullable GeckoRuntime.ProfileSecretDelegate getProfileSecretDelegate() {
++    return mProfileSecretDelegate;
++  }
++
+   /**
+    * Gets whether about:config is enabled or not.
+    *
+diff --git a/mobile/shared/components/geckoview/GeckoViewStartup.sys.mjs b/mobile/shared/components/geckoview/GeckoViewStartup.sys.mjs
+index 51d5b749c7..eadd9b43c3 100644
+--- a/mobile/shared/components/geckoview/GeckoViewStartup.sys.mjs
++++ b/mobile/shared/components/geckoview/GeckoViewStartup.sys.mjs
+@@ -182,6 +182,11 @@ export class GeckoViewStartup {
+           ],
+         });
+ 
++        GeckoViewUtils.addLazyGetter(this, "GeckoViewLockstore", {
++          module: "resource://gre/modules/GeckoViewLockstore.sys.mjs",
++          ged: ["GeckoView:Lockstore:Lock", "GeckoView:Lockstore:Unlock"],
++        });
++
+         GeckoViewUtils.addLazyGetter(this, "GeckoViewTrackingDB", {
+           module: "resource://gre/modules/GeckoViewTrackingDB.sys.mjs",
+           ged: [
+diff --git a/mobile/shared/modules/geckoview/GeckoViewLockstore.sys.mjs b/mobile/shared/modules/geckoview/GeckoViewLockstore.sys.mjs
+new file mode 100644
+index 0000000000..502a5b0014
+--- /dev/null
++++ b/mobile/shared/modules/geckoview/GeckoViewLockstore.sys.mjs
+@@ -0,0 +1,42 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this file,
++ * You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++import { GeckoViewUtils } from "resource://gre/modules/GeckoViewUtils.sys.mjs";
++
++const { debug } = GeckoViewUtils.initLogging("GeckoViewLockstore");
++
++// The profile KEK an embedder's secret keeps the profile's keys under, made at
++// startup (security/lockstore/ProfileKek.cpp); the primary password's name.
++const PROFILE_KEK = "lockstore::kek::password:profile";
++// Unlocked for the rest of the session; lockstore takes a u64.
++const FOR_THE_SESSION_MS = Number.MAX_SAFE_INTEGER;
++
++// encriox's spike (stage 2): the embedder locks the profile KEK
++// when its vault locks, and unlocks it when the vault opens again. What Gecko
++// has already opened keeps its keys; only what opens next needs the KEK.
++export const GeckoViewLockstore = {
++  async onEvent(aEvent, aData, aCallback) {
++    debug`onEvent ${aEvent}`;
++    const lockstore = Cc["@mozilla.org/security/lockstore;1"].getService(
++      Ci.nsILockstore
++    );
++    try {
++      switch (aEvent) {
++        case "GeckoView:Lockstore:Lock":
++          await lockstore.lockKek(PROFILE_KEK);
++          break;
++        case "GeckoView:Lockstore:Unlock":
++          await lockstore.unlockKek(
++            PROFILE_KEK,
++            aData.secret,
++            FOR_THE_SESSION_MS
++          );
++          break;
++      }
++      aCallback.onSuccess(lockstore.isKekUnlocked(PROFILE_KEK));
++    } catch (e) {
++      aCallback.onError(`${e}`);
++    }
++  },
++};
+diff --git a/mobile/shared/modules/geckoview/moz.build b/mobile/shared/modules/geckoview/moz.build
+index 296b1c5a4f..e428f3d175 100644
+--- a/mobile/shared/modules/geckoview/moz.build
++++ b/mobile/shared/modules/geckoview/moz.build
+@@ -18,6 +18,7 @@ EXTRA_JS_MODULES += [
+     "GeckoViewContentBlocking.sys.mjs",
+     "GeckoViewIdentityCredential.sys.mjs",
+     "GeckoViewIPProtection.sys.mjs",
++    "GeckoViewLockstore.sys.mjs",
+     "GeckoViewMediaControl.sys.mjs",
+     "GeckoViewModule.sys.mjs",
+     "GeckoViewNavigation.sys.mjs",
+diff --git a/netwerk/cache2/CacheCrypto.cpp b/netwerk/cache2/CacheCrypto.cpp
+index 4b9b0f3e44..8cc2ff330b 100644
+--- a/netwerk/cache2/CacheCrypto.cpp
++++ b/netwerk/cache2/CacheCrypto.cpp
+@@ -14,6 +14,7 @@
+ #include "mozilla/StaticMutex.h"
+ #include "mozilla/StaticPrefs_browser.h"
+ #include "mozilla/StaticPtr.h"
++#include "mozilla/security/lockstore/ProfileKek.h"
+ #include "nsTArray.h"
+ #include "nsThreadUtils.h"
+ #include "pk11pub.h"
+@@ -201,32 +202,66 @@ already_AddRefed<CacheCrypto> CacheCrypto::LoadFromKeystore(
+     LockstoreService* aLockstore) {
+   MOZ_ASSERT(!NS_IsMainThread());
+ 
+-  // A non-empty identifier makes this a deterministic get-or-create, so the
+-  // kekRef does not have to be persisted anywhere.
+-  auto kekRef = aLockstore->DoCreateKek("local"_ns, kKekIdentifier, ""_ns, 0);
+-  if (kekRef.isErr()) {
++  // The DEK is read under whichever KEK wraps it. Once an embedder's secret
++  // keeps the profile's keys (security/lockstore/ProfileKek.cpp, encriox),
++  // that is the profile's password KEK, which moved it there. Asked for under
++  // this code's LocalKey by name, it was not found, and was deleted and
++  // replaced: every entry was lost, and the new key was back under a LocalKey.
++  auto exists = aLockstore->DoDekExists(kDekName);
++  if (exists.isErr()) {
+     LOG(
+-        ("CacheCrypto::LoadFromKeystore() - could not obtain the KEK "
++        ("CacheCrypto::LoadFromKeystore() - could not ask for the DEK "
+          "[rv=%" PRIx32 "]",
+-         static_cast<uint32_t>(kekRef.unwrapErr())));
++         static_cast<uint32_t>(exists.unwrapErr())));
+     return nullptr;
+   }
+-
+-  auto dek = aLockstore->DoGetDek(kDekName, kekRef.inspect());
++  Result<nsTArray<uint8_t>, nsresult> dek(Err(NS_ERROR_NOT_AVAILABLE));
++  if (exists.inspect()) {
++    dek = aLockstore->DoGetDekAutomatic(kDekName);
++    if (dek.isErr() && dek.inspectErr() == NS_ERROR_NOT_AVAILABLE) {
++      // Every KEK that wraps it is locked. It is kept: replacing it would lose
++      // every entry for a key that waits only for its secret. With no cipher,
++      // the disk cache is not used this session (CacheFileIOManager).
++      MOZ_LOG(gCache2Log, LogLevel::Info,
++              ("CacheCrypto::LoadFromKeystore() - the DEK is locked; it is "
++               "kept, and there is no cipher this session"));
++      return nullptr;
++    }
++  }
+   if (dek.isErr()) {
+-    // No DEK yet, or one we cannot read -- a DEK wrapped under a KEK this code
+-    // no longer asks for is out of reach for good, since the kek_ref is what
+-    // the keystore looks it up by. Replace it rather than leave the pref on
+-    // with no cipher, which fails every new entry closed; entries written
+-    // under the old key reinitialize themselves once their metadata fails to
+-    // decrypt. The delete is needed because a DEK cannot be created over an
+-    // existing one.
++    // No DEK yet, or one we cannot read for another reason. Replace it rather
++    // than leave the pref on with no cipher, which fails every new entry
++    // closed; entries written under the old key reinitialize themselves once
++    // their metadata fails to decrypt. The delete is needed because a DEK
++    // cannot be created over an existing one.
+     (void)aLockstore->DoDeleteDek(kDekName);
+ 
++    // A new DEK goes under the profile's password KEK once there is one, and
++    // otherwise under this code's LocalKey. A non-empty identifier makes that
++    // a deterministic get-or-create, so the kekRef does not have to be
++    // persisted anywhere.
++    nsCString kekRef;
++    auto profileKek = aLockstore->DoKekExists(
++        mozilla::security::lockstore::kProfilePasswordKek);
++    if (profileKek.isOk() && profileKek.inspect()) {
++      kekRef = mozilla::security::lockstore::kProfilePasswordKek;
++    } else {
++      auto local =
++          aLockstore->DoCreateKek("local"_ns, kKekIdentifier, ""_ns, 0);
++      if (local.isErr()) {
++        LOG(
++            ("CacheCrypto::LoadFromKeystore() - could not obtain the KEK "
++             "[rv=%" PRIx32 "]",
++             static_cast<uint32_t>(local.unwrapErr())));
++        return nullptr;
++      }
++      kekRef = local.unwrap();
++    }
++
+     // Extractable: the cache does its own AES-GCM per block, binding the block
+     // number as AAD, which the keystore's blob-oriented encrypt() cannot
+     // express.
+-    nsresult rv = aLockstore->DoCreateDek(kDekName, kekRef.inspect(),
++    nsresult rv = aLockstore->DoCreateDek(kDekName, kekRef,
+                                           /* aExtractable */ true, kKeyLength);
+     if (NS_FAILED(rv)) {
+       LOG(
+@@ -236,7 +271,7 @@ already_AddRefed<CacheCrypto> CacheCrypto::LoadFromKeystore(
+       return nullptr;
+     }
+ 
+-    dek = aLockstore->DoGetDek(kDekName, kekRef.inspect());
++    dek = aLockstore->DoGetDekAutomatic(kDekName);
+   }
+ 
+   if (dek.isErr()) {
+diff --git a/netwerk/cache2/CacheFileIOManager.cpp b/netwerk/cache2/CacheFileIOManager.cpp
+index 2bde701a8a..4f0c884bff 100644
+--- a/netwerk/cache2/CacheFileIOManager.cpp
++++ b/netwerk/cache2/CacheFileIOManager.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <limits>
+ 
++#include "CacheCrypto.h"
+ #include "CacheFile.h"
+ #include "CacheFileContextEvictor.h"
+ #include "CacheFileUtils.h"
+@@ -26,6 +27,7 @@
+ #include "mozilla/glean/NetwerkCache2Metrics.h"
+ #include "mozilla/glean/NetwerkMetrics.h"
+ #include "mozilla/net/MozURL.h"
++#include "mozilla/security/lockstore/ProfileKek.h"
+ #include "nsAppDirectoryServiceDefs.h"
+ #include "nsDirectoryServiceUtils.h"
+ #include "nsEffectiveTLDService.h"
+@@ -1403,6 +1405,19 @@ nsresult CacheFileIOManager::OnProfile() {
+     NS_ENSURE_SUCCESS(rv, rv);
+   }
+ 
++  // encriox (W14): while the profile's keys are locked from startup, every
++  // entry on disk is under a key this session cannot read. Reading an entry
++  // without it truncates the entry, and the index's rebuild deletes what it
++  // cannot read, so the disk cache is not used until the next start: entries
++  // are kept in memory alone, as they are without a cache directory.
++  if (directory && CacheCrypto::IsEnabled() &&
++      mozilla::security::lockstore::ProfileKekLockedAtStartup()) {
++    MOZ_LOG(gCache2Log, LogLevel::Info,
++            ("CacheFileIOManager::OnProfile() - the profile's keys are "
++             "locked; no disk cache this session"));
++    directory = nullptr;
++  }
++
+   // All functions return a clone.
+   ioMan->mCacheDirectory.swap(directory);
+ 
+diff --git a/security/lockstore/ProfileKek.cpp b/security/lockstore/ProfileKek.cpp
+index 05162390a1..ca6f1be99a 100644
+--- a/security/lockstore/ProfileKek.cpp
++++ b/security/lockstore/ProfileKek.cpp
+@@ -6,9 +6,12 @@
+ 
+ #include "LockstoreService.h"
+ #include "mozilla/Components.h"
++#include "mozilla/Hex.h"
++#include "mozilla/Logging.h"
+ #include "mozilla/Preferences.h"
+ #include "mozilla/RefPtr.h"
+ #include "mozilla/StaticPrefs_security.h"
++#include "mozilla/TimeStamp.h"
+ #include "nsCOMPtr.h"
+ #include "nsComponentManagerUtils.h"
+ #include "nsEmbedCID.h"
+@@ -16,6 +19,7 @@
+ #include "nsIPromptService.h"
+ #include "nsISecretDecoderRing.h"
+ #include "nsIStringBundle.h"
++#include "nsReadableUtils.h"
+ #include "nsServiceManagerUtils.h"
+ #include "nsString.h"
+ #include "nsTArray.h"
+@@ -25,8 +29,14 @@
+ #  include "MacApplicationDelegate.h"
+ #endif
+ 
++#ifdef MOZ_WIDGET_ANDROID
++#  include "mozilla/java/GeckoRuntimeWrappers.h"
++#endif
++
+ namespace mozilla::security::lockstore {
+ 
++static LazyLogModule sProfileKekLog("ProfileKek");
++
+ Maybe<PrimaryPasswordSync> ChoosePrimaryPasswordSync(
+     bool aKekExists, bool aKekUnlocked, FunctionRef<bool()> aTokenHasPassword) {
+   if (aKekExists) {
+@@ -266,8 +276,164 @@ static bool SyncLockstoreWithPrimaryPassword() {
+   }
+ }
+ 
++// What a GeckoView embedder answered when asked for the secret it keeps the
++// profile KEK under.
++enum class EmbedderSecret {
++  // It keeps no profile under a secret of its own.
++  None,
++  // It does, and has none to give this session: for encriox, its vault is
++  // locked, or it was told to withhold it.
++  Withheld,
++  Given,
++};
++
++// encriox (W14): a GeckoView embedder may keep the
++// profile KEK under a secret of its own, as encriox keeps it under a key from
++// its vault, in place of the primary password. GeckoView asks the embedder on
++// this thread, Gecko's, which waits for the answer, so the app's own main
++// thread is never held. The Java copy is wiped once it is copied here as hex,
++// the form lockstore takes a password in.
++static EmbedderSecret TakeEmbedderSecret(nsACString& aHexSecret) {
++#ifdef MOZ_WIDGET_ANDROID
++  auto secret = java::GeckoRuntime::TakeProfileSecret();
++  if (!secret) {
++    return EmbedderSecret::None;
++  }
++  nsTArray<int8_t> bytes = secret->GetElements();
++  java::GeckoRuntime::WipeProfileSecret(secret);
++  if (bytes.IsEmpty()) {
++    return EmbedderSecret::Withheld;
++  }
++  HexEncode(Span(reinterpret_cast<const uint8_t*>(bytes.Elements()),
++                 bytes.Length()),
++            aHexSecret);
++  memset(bytes.Elements(), 0, bytes.Length());
++  return EmbedderSecret::Given;
++#else
++  return EmbedderSecret::None;
++#endif
++}
++
++// Moves every DEK still wrapped under a LocalKey under the profile's password
++// KEK, and drops each LocalKey: a LocalKey's record keeps its key in the clear,
++// beside the DEKs it wraps, so a DEK left under one is readable without the
++// secret. Requires the password KEK unlocked. aMoved counts the wrappings
++// moved.
++static nsresult MoveLocalDeksToProfileKek(LockstoreService* aLockstore,
++                                          uint32_t& aMoved) {
++  aMoved = 0;
++  auto deks = aLockstore->DoListDeks();
++  if (deks.isErr()) {
++    return deks.unwrapErr();
++  }
++  nsTArray<nsCString> locals;
++  for (const auto& dek : deks.inspect()) {
++    auto keks = aLockstore->DoListKeks(dek);
++    if (keks.isErr()) {
++      return keks.unwrapErr();
++    }
++    for (const auto& kek : keks.inspect()) {
++      if (StringBeginsWith(kek, "lockstore::kek::local:"_ns)) {
++        ++aMoved;
++        if (!locals.Contains(kek)) {
++          locals.AppendElement(kek);
++        }
++      }
++    }
++  }
++  for (const auto& local : locals) {
++    nsresult rv = aLockstore->DoMigrateDeks(local, kProfilePasswordKek);
++    NS_ENSURE_SUCCESS(rv, rv);
++    // It wraps nothing now; a record left behind is harmless, so this does not
++    // fail the move.
++    (void)aLockstore->DoDeleteKek(local);
++  }
++  return NS_OK;
++}
++
++// Set once, by SyncProfileKekWithEmbedder, on the main thread.
++static bool sLockedAtStartup = false;
++
++bool ProfileKekLockedAtStartup() {
++  MOZ_ASSERT(NS_IsMainThread());
++  return sLockedAtStartup;
++}
++
++// Keeps the profile KEK under the embedder's secret: unlocks it, or makes it
++// the first time and moves every DEK under it. Without a secret, a profile KEK
++// that exists stays locked, and startup carries on: what each store does then
++// is what encriox's spike measured (W14). It never refuses startup, and never
++// deletes a key.
++static void SyncProfileKekWithEmbedder() {
++  nsAutoCString secret;
++  const EmbedderSecret answer = TakeEmbedderSecret(secret);
++  if (answer == EmbedderSecret::None) {
++    return;
++  }
++
++  RefPtr<LockstoreService> lockstore = LockstoreService::GetSingleton();
++  nsCOMPtr<nsISerialEventTarget> queue;
++  if (!lockstore || NS_FAILED(NS_CreateBackgroundTaskQueue(
++                        "LockstoreEmbedder", getter_AddRefs(queue)))) {
++    MOZ_LOG(sProfileKekLog, LogLevel::Error,
++            ("embedder: no lockstore, so the profile KEK is not synced"));
++    memset(secret.BeginWriting(), 0, secret.Length());
++    return;
++  }
++
++  bool existed = false;
++  nsresult rv = NS_OK;
++  uint32_t moved = 0;
++  const TimeStamp started = TimeStamp::Now();
++  nsresult dispatchRv = NS_DispatchAndSpinEventLoopUntilComplete(
++      "LockstoreEmbedder"_ns, queue,
++      NS_NewRunnableFunction("LockstoreEmbedder", [&] {
++        existed = KekExists(lockstore, kProfilePasswordKek);
++        if (answer == EmbedderSecret::Withheld) {
++          return;
++        }
++        if (existed) {
++          rv = lockstore->DoUnlockKek(kProfilePasswordKek, secret,
++                                      kCacheForSession);
++        } else {
++          auto created = lockstore->DoCreateKek("password"_ns, kProfileKekId,
++                                                secret, kCacheForSession);
++          rv = created.isErr() ? created.unwrapErr() : NS_OK;
++        }
++        if (NS_SUCCEEDED(rv)) {
++          rv = MoveLocalDeksToProfileKek(lockstore, moved);
++        }
++      }));
++  memset(secret.BeginWriting(), 0, secret.Length());
++  const double ms = (TimeStamp::Now() - started).ToMilliseconds();
++  sLockedAtStartup = existed && (answer == EmbedderSecret::Withheld ||
++                                 NS_FAILED(rv) || NS_FAILED(dispatchRv));
++
++  if (NS_FAILED(dispatchRv)) {
++    MOZ_LOG(sProfileKekLog, LogLevel::Error,
++            ("embedder: the keystore was not asked (0x%" PRIx32 ")",
++             static_cast<uint32_t>(dispatchRv)));
++  } else if (answer == EmbedderSecret::Withheld) {
++    MOZ_LOG(sProfileKekLog, LogLevel::Info,
++            ("embedder: secret withheld; the profile KEK %s",
++             existed ? "stays locked" : "does not exist yet"));
++  } else if (NS_FAILED(rv)) {
++    // NS_ERROR_ABORT is a secret that does not open the KEK: the profile's
++    // keys are out of reach until the right one is given, and kept.
++    MOZ_LOG(sProfileKekLog, LogLevel::Error,
++            ("embedder: the profile KEK was not %s (0x%" PRIx32 ") in %.0f ms",
++             existed ? "unlocked" : "made", static_cast<uint32_t>(rv), ms));
++  } else {
++    MOZ_LOG(sProfileKekLog, LogLevel::Info,
++            ("embedder: the profile KEK was %s in %.0f ms; %u DEK wrappings "
++             "moved from LocalKeys",
++             existed ? "unlocked" : "made", ms, moved));
++  }
++}
++
+ bool SyncProfileKekAtStartup() {
+   MOZ_ASSERT(NS_IsMainThread());
++  SyncProfileKekWithEmbedder();
+   const bool canContinue = SyncLockstoreWithPrimaryPassword();
+   Preferences::RegisterCallback(&OnLockstoreUnlockPrefChanged,
+                                 "security.lockstore.unlock.enabled"_ns);
+diff --git a/security/lockstore/ProfileKek.h b/security/lockstore/ProfileKek.h
+index ac9a88a14c..7dae411892 100644
+--- a/security/lockstore/ProfileKek.h
++++ b/security/lockstore/ProfileKek.h
+@@ -58,6 +58,14 @@ bool SyncIsSkippable(PrimaryPasswordSync aSync);
+  */
+ bool SyncProfileKekAtStartup();
+ 
++/**
++ * Whether startup left the profile's password KEK locked: it exists, and the
++ * embedder's secret was withheld or did not open it (encriox W14). No key
++ * under it can be read until it is unlocked. Main-thread only, after
++ * SyncProfileKekAtStartup.
++ */
++bool ProfileKekLockedAtStartup();
++
+ }  // namespace mozilla::security::lockstore
+ 
+ #endif  // mozilla_security_lockstore_ProfileKek_h
+diff --git a/security/lockstore/lockstore_rs/Cargo.toml b/security/lockstore/lockstore_rs/Cargo.toml
+index e0efb3246f..2d017f0422 100644
+--- a/security/lockstore/lockstore_rs/Cargo.toml
++++ b/security/lockstore/lockstore_rs/Cargo.toml
+@@ -8,6 +8,8 @@ rust-version.workspace = true
+ base64 = "0.21"
+ kvstore = { path = "../../../toolkit/components/kvstore" }
+ nss-rs = { git = "https://github.com/mozilla/nss-rs", version = "0.16", default-features = false }
++# skv's own, for a maintenance task on its connection (crypto::truncate_wal).
++rusqlite = "0.31"
+ serde = "1"
+ serde_json = { version = "1", features = ["float_roundtrip"] }
+ thiserror = "1"
+diff --git a/security/lockstore/lockstore_rs/src/crypto.rs b/security/lockstore/lockstore_rs/src/crypto.rs
+index f2d5fe07b0..2026334fdc 100644
+--- a/security/lockstore/lockstore_rs/src/crypto.rs
++++ b/security/lockstore/lockstore_rs/src/crypto.rs
+@@ -3,6 +3,7 @@
+  * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
+ 
+ use crate::LockstoreError;
++use kvstore::skv::connection::ConnectionMaintenanceTask;
+ use kvstore::{Database, GetOptions, Key, Store};
+ use nss_rs::aead::{Aead, AeadAlgorithms, Mode};
+ use nss_rs::p11;
+@@ -258,11 +259,46 @@ pub fn zeroize_on_disk(store: &Store, db_name: &str, key_name: &str) -> Result<(
+     Ok(())
+ }
+ 
+-/// Overwrites a stored value with zeros, then deletes the entry.
++/// Overwrites a stored value with zeros, then deletes the entry, then
++/// checkpoints and truncates the write-ahead log, which still holds the
++/// value as it was written (`truncate_wal`).
+ pub fn secure_delete(store: &Store, db_name: &str, key_name: &str) -> Result<(), LockstoreError> {
+     zeroize_on_disk(store, db_name, key_name)?;
+     let db = Database::new(store, db_name);
+     let key = Key::from(key_name);
+     db.delete(&key)?;
+-    Ok(())
++    truncate_wal(store)
++}
++
++/// Checkpoints the store's write-ahead log into the database, and truncates
++/// the log. The log keeps each page as it was written until SQLite writes
++/// over it, so a value zeroed and deleted in the database is still on disk
++/// there: in encriox (W14), after a profile's
++/// LocalKeys were moved under its password KEK and deleted, the S9's
++/// `lockstore.keys.sqlite-wal` held 83 copies of their records, `kek_bytes`
++/// and all. The database's own freed cells are zeroed by skv's
++/// `secure_delete` pragma.
++pub fn truncate_wal(store: &Store) -> Result<(), LockstoreError> {
++    store.writer()?.maintenance(TruncateWal)
++}
++
++struct TruncateWal;
++
++impl ConnectionMaintenanceTask for TruncateWal {
++    type Error = LockstoreError;
++
++    fn run(self, conn: &mut rusqlite::Connection) -> Result<(), Self::Error> {
++        // A row of (busy, frames in the log, frames checkpointed). Busy means
++        // a reader kept the log from being reset, and it still holds what was
++        // deleted.
++        let busy: i64 = conn
++            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
++            .map_err(|e| LockstoreError::LockingFailure(format!("WAL checkpoint failed: {e}")))?;
++        if busy != 0 {
++            return Err(LockstoreError::LockingFailure(
++                "a reader kept the WAL from being truncated; it still holds what was deleted".into(),
++            ));
++        }
++        Ok(())
++    }
+ }
+diff --git a/storage/SQLiteEncryption.cpp b/storage/SQLiteEncryption.cpp
+index 7c2c3b11f5..2d716e477d 100644
+--- a/storage/SQLiteEncryption.cpp
++++ b/storage/SQLiteEncryption.cpp
+@@ -13,6 +13,7 @@
+ #include "mozilla/StaticPrefs_security.h"
+ #include "mozilla/SyncRunnable.h"
+ #include "mozilla/dom/quota/IPCStreamCipherStrategy.h"
++#include "mozilla/security/lockstore/ProfileKek.h"
+ #include "mozilla/security/lockstore/lockstore_ffi_generated.h"
+ #include "ScopedNSSTypes.h"
+ #include "nsAppDirectoryServiceDefs.h"
+@@ -40,7 +41,9 @@ namespace {
+ using mozilla::security::lockstore::keystore_close;
+ using mozilla::security::lockstore::keystore_create_dek;
+ using mozilla::security::lockstore::keystore_create_kek;
+-using mozilla::security::lockstore::keystore_get_dek;
++using mozilla::security::lockstore::keystore_dek_exists;
++using mozilla::security::lockstore::keystore_get_dek_automatic;
++using mozilla::security::lockstore::keystore_kek_exists;
+ using mozilla::security::lockstore::keystore_open;
+ using mozilla::security::lockstore::KeystoreHandle;
+ 
+@@ -433,16 +436,26 @@ nsresult GetEncryptionKey(const nsACString& aDatabasePath, OpenIntent aIntent,
+       MOZ_LOG(GetSQLiteEncryptionLog(), LogLevel::Info, ("Lockstore opened"));
+     }
+ 
+-    // Every SQLite DEK is wrapped under one well-known, deterministic
+-    // LocalKey. create_kek with a fixed identifier is get-or-create: it
+-    // mints lockstore::kek::local:sqlite on first run and recovers it on
+-    // every later run, so we needn't persist the ref ourselves.
++    // The KEK a new database's DEK is minted under. Once an embedder's secret
++    // keeps the profile's keys (security/lockstore/ProfileKek.cpp, encriox),
++    // it is that password KEK, which the startup sync made before any
++    // database here opened. Otherwise every SQLite DEK is wrapped under one
++    // well-known, deterministic LocalKey: create_kek with a fixed identifier
++    // is get-or-create, minting lockstore::kek::local:sqlite on first run and
++    // recovering it on every later run, so we needn't persist the ref.
+     if (sKekRef.IsEmpty()) {
+-      const nsCString kekType("local"_ns);
+-      const nsCString kekId("sqlite"_ns);
+-      const nsCString empty;
+-      rv = keystore_create_kek(sHandle, &kekType, &kekId, &empty,
+-                               /* cache_timeout_ms */ 0, &sKekRef);
++      bool profileKek = false;
++      const nsCString profileKekRef(security::lockstore::kProfilePasswordKek);
++      rv = keystore_kek_exists(sHandle, &profileKekRef, &profileKek);
++      if (NS_SUCCEEDED(rv) && profileKek) {
++        sKekRef = profileKekRef;
++      } else {
++        const nsCString kekType("local"_ns);
++        const nsCString kekId("sqlite"_ns);
++        const nsCString empty;
++        rv = keystore_create_kek(sHandle, &kekType, &kekId, &empty,
++                                 /* cache_timeout_ms */ 0, &sKekRef);
++      }
+       if (NS_FAILED(rv)) {
+         sKekRef.Truncate();
+         MOZ_LOG(GetSQLiteEncryptionLog(), LogLevel::Error,
+@@ -452,8 +465,33 @@ nsresult GetEncryptionKey(const nsACString& aDatabasePath, OpenIntent aIntent,
+       }
+     }
+ 
+-    rv = keystore_get_dek(sHandle, &collection, &sKekRef, &dek);
+-    if (rv == NS_ERROR_NOT_AVAILABLE && aIntent == OpenIntent::CreateIfNew) {
++    // An existing DEK is read under whichever KEK wraps it, not only the one a
++    // new DEK would be minted under: a profile's DEKs move under its password
++    // KEK when an embedder's secret first keeps them. Asked by name, as
++    // before, they could no longer be found, and the cookie store moved its
++    // database aside as corrupt (encriox W14).
++    bool exists = false;
++    rv = keystore_dek_exists(sHandle, &collection, &exists);
++    if (NS_FAILED(rv)) {
++      MOZ_LOG(GetSQLiteEncryptionLog(), LogLevel::Error,
++              ("dek_exists failed: 0x%" PRIx32, static_cast<uint32_t>(rv)));
++      return rv;
++    }
++    rv = exists ? keystore_get_dek_automatic(sHandle, &collection, &dek)
++                : NS_ERROR_NOT_AVAILABLE;
++    if (exists && rv == NS_ERROR_NOT_AVAILABLE) {
++      // The DEK is there, and every KEK that wraps it is locked: the profile's
++      // secret was not given this session, or was taken back. The database is
++      // kept, and the open fails as obfsvfs fails one it cannot key, with a
++      // code no consumer takes for corruption. NS_ERROR_FAILURE is one the
++      // cookie store answers by moving its database aside.
++      MOZ_LOG(GetSQLiteEncryptionLog(), LogLevel::Warning,
++              ("%s: its key is locked; the open fails and the database is "
++               "kept",
++               collection.get()));
++      return NS_ERROR_FILE_ACCESS_DENIED;
++    }
++    if (!exists && aIntent == OpenIntent::CreateIfNew) {
+       if (sMarkerWriteFailed) {
+         // The EncryptedDatabases marker could not be written, so the launch
+         // guard cannot protect newly-encrypted data; fail closed rather than
+@@ -465,7 +503,7 @@ nsresult GetEncryptionKey(const nsACString& aDatabasePath, OpenIntent aIntent,
+         return NS_ERROR_FAILURE;
+       }
+       // First time we see this new (in-profile) database: mint an extractable
+-      // DEK under the shared KEK. A racing thread may have created it first,
++      // DEK under sKekRef. A racing thread may have created it first,
+       // in which case create_dek reports the duplicate as NS_ERROR_FAILURE --
+       // benign; the get_dek below is the arbiter. LoadExisting never mints a
+       // key: a missing DEK for an existing database is a hard error (handled
+@@ -478,7 +516,15 @@ nsresult GetEncryptionKey(const nsACString& aDatabasePath, OpenIntent aIntent,
+                 ("create_dek returned 0x%" PRIx32 "; re-reading",
+                  static_cast<uint32_t>(crv)));
+       }
+-      rv = keystore_get_dek(sHandle, &collection, &sKekRef, &dek);
++      rv = keystore_get_dek_automatic(sHandle, &collection, &dek);
++      if (crv == NS_ERROR_NOT_AVAILABLE && rv == NS_ERROR_NOT_AVAILABLE) {
++        // The KEK a new DEK goes under is locked, so none could be minted.
++        MOZ_LOG(GetSQLiteEncryptionLog(), LogLevel::Warning,
++                ("%s: the KEK a new database's key goes under is locked; "
++                 "the open fails",
++                 collection.get()));
++        return NS_ERROR_FILE_ACCESS_DENIED;
++      }
+     }
+     if (NS_FAILED(rv)) {
+       // For an existing in-profile database NS_ERROR_NOT_AVAILABLE is the exact
+-- 
+2.47.3
+
