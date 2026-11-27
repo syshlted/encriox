@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Thu, 26 Nov 2026 22:52:54 +0000
+Subject: [PATCH] fix: start the spike's service from its first window, before
+ the key
+
+On the S24 the vault's key came while the browser was not in front, as
+it is while encri's own unlock is, and Android refused the foreground
+service, started from the background: the browser held the keys with
+nothing to keep Android from freezing it (encriox W31). The service now
+starts from the browser's first window, before the key comes, and is
+kept; and a process that holds the keys in the background without it,
+one started with no window, closes at once rather than wait five
+minutes it may spend frozen. Its notification no longer says the vault
+is open, as it shows before.
+
+A close logs why it closes: after five minutes in the background it no
+longer says the vault locked, as each close did.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../java/org/mozilla/fenix/encri/EncriHold.kt | 80 +++++++++----------
+ .../mozilla/fenix/encri/EncriProfileSecret.kt | 11 ++-
+ 2 files changed, 47 insertions(+), 44 deletions(-)
+
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
+index ca3ef235e0..c2900f0cc8 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
+@@ -30,12 +30,14 @@ import kotlinx.coroutines.launch
+ import org.mozilla.fenix.R
+ 
+ /**
+- * While the browser holds the vault's keys, a foreground service of its own, [EncriHoldService], and a close after
+- * [BACKGROUND_MILLIS] in the background (encriox W27). Android 14 and later freeze a cached app's process, and a lock
+- * reaches a frozen browser only once it is opened, every key it holds in its memory until then: a foreground service
+- * keeps its process from being cached, so that a lock, or encri's end, reaches it at once, and it closes (W20). After
+- * five minutes with no window of the browser's started, it closes as at a lock, so that no key outlives that in a
+- * process in the background; a visit to another app shorter than that keeps the session as it was.
++ * A foreground service of the browser's own, [EncriHoldService], from its first window, and a close after
++ * [BACKGROUND_MILLIS] in the background while it holds the vault's keys (encriox W27, W31). Android 14 and later freeze
++ * a cached app's process, and a lock reaches a frozen browser only once it is opened, every key it holds in its memory
++ * until then: a foreground service keeps its process from being cached, so that a lock, or encri's end, reaches it at
++ * once, and it closes (W20). After five minutes with no window of the browser's started, it closes as at a lock, so
++ * that no key outlives that in a process in the background; a visit to another app shorter than that keeps the session
++ * as it was. A process that holds the keys in the background without the service, one started with no window, closes
++ * at once.
+  *
+  * Everything here runs on the main thread.
+  */
+@@ -45,7 +47,7 @@ object EncriHold {
+ 
+     private val main = Handler(Looper.getMainLooper())
+     private lateinit var context: Context
+-    private lateinit var close: () -> Unit
++    private lateinit var close: (why: String) -> Unit
+     private var holding = false
+     private var inFront = false
+     private var serving = false
+@@ -53,14 +55,13 @@ object EncriHold {
+ 
+     private val closeInBackground =
+         Runnable {
+-            Log.i(TAG, "browser closes: ${BACKGROUND_MILLIS / 1000}s in the background")
+-            close()
++            close("${BACKGROUND_MILLIS / 1000}s in the background")
+         }
+ 
+     /** Follows the process's windows, and closes with [close], as at a lock. Once, from the main thread. */
+     fun install(
+         context: Context,
+-        close: () -> Unit,
++        close: (why: String) -> Unit,
+     ) {
+         this.context = context.applicationContext
+         this.close = close
+@@ -87,33 +88,31 @@ object EncriHold {
+ 
+     private fun update() {
+         if (!::context.isInitialized) return
+-        when {
+-            holding && inFront -> {
+-                if (backgroundSince != 0L) {
+-                    Log.i(TAG, "hold: in front again after ${SystemClock.elapsedRealtime() - backgroundSince}ms")
+-                    backgroundSince = 0L
+-                }
+-                main.removeCallbacks(closeInBackground)
+-                serve()
+-            }
+-            holding -> {
+-                // A service can be started from the background only where Android allows it: one started in front goes on.
+-                serve()
+-                if (backgroundSince == 0L) {
+-                    backgroundSince = SystemClock.elapsedRealtime()
+-                    Log.i(TAG, "hold: in the background, closes in ${BACKGROUND_MILLIS}ms")
+-                    main.postDelayed(closeInBackground, BACKGROUND_MILLIS)
+-                }
+-            }
+-            else -> {
+-                main.removeCallbacks(closeInBackground)
++        if (inFront) {
++            // From the first window on, before the vault's key comes: Android refuses a foreground service started
++            // from the background, which the browser is while encri's own unlock is in front.
++            serve()
++            if (backgroundSince != 0L) {
++                Log.i(TAG, "hold: in front again after ${SystemClock.elapsedRealtime() - backgroundSince}ms")
+                 backgroundSince = 0L
+-                if (serving) {
+-                    serving = false
+-                    context.stopService(Intent(context, EncriHoldService::class.java))
+-                    Log.i(TAG, "hold: service stopped")
+-                }
+             }
++            main.removeCallbacks(closeInBackground)
++            return
++        }
++        if (!holding) {
++            main.removeCallbacks(closeInBackground)
++            backgroundSince = 0L
++            return
++        }
++        if (!serving) {
++            // A process started with no window, by Android or a job, could be frozen with the keys in its memory.
++            close("the vault's keys in the background, with no service")
++            return
++        }
++        if (backgroundSince == 0L) {
++            backgroundSince = SystemClock.elapsedRealtime()
++            Log.i(TAG, "hold: in the background, closes in ${BACKGROUND_MILLIS}ms")
++            main.postDelayed(closeInBackground, BACKGROUND_MILLIS)
+         }
+     }
+ 
+@@ -124,7 +123,7 @@ object EncriHold {
+             serving = true
+             Log.i(TAG, "hold: service started")
+         } catch (e: IllegalStateException) {
+-            // Android's refusal of a foreground service started from the background: the next start in front starts it.
++            // Android's refusal of a foreground service started from the background: the next window starts it.
+             Log.i(TAG, "hold: service not started: $e")
+         }
+     }
+@@ -159,15 +158,16 @@ class EncriHoldService : Service() {
+             Log.i(TAG, "hold: Lock tapped")
+             scope.launch { Log.i(TAG, "hold: the vault locked=${EncriVault.lock()}") }
+         }
+-        // Never started again by Android: a browser ended in the background is started by its user, and asks for the vault.
++        // Never started again by Android: a browser ended in the background is started by its user, and asks for
++        // the vault.
+         return START_NOT_STICKY
+     }
+ 
+     private fun notification() =
+         NotificationCompat.Builder(this, channel())
+             .setSmallIcon(R.drawable.ic_status_logo)
+-            .setContentTitle("The vault is open to the browser")
+-            .setContentText("It closes at a lock, or after five minutes in the background")
++            .setContentTitle("The browser is open")
++            .setContentText("It closes at a lock of the vault, or after five minutes in the background")
+             .setOngoing(true)
+             .setSilent(true)
+             .setContentIntent(
+@@ -192,7 +192,7 @@ class EncriHoldService : Service() {
+ 
+     private fun channel(): String {
+         getSystemService(NotificationManager::class.java).createNotificationChannel(
+-            NotificationChannel(CHANNEL, "The vault open to the browser", NotificationManager.IMPORTANCE_LOW),
++            NotificationChannel(CHANNEL, "The browser open", NotificationManager.IMPORTANCE_LOW),
+         )
+         return CHANNEL
+     }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+index 02d56538ef..b3d846770d 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+@@ -134,7 +134,7 @@ class EncriProfileSecret(
+         ) {
+             following.launch {
+                 // A foreground service while the keys are held, and a close after five minutes in the background (W27).
+-                EncriHold.install(context) { close(runtime) }
++                EncriHold.install(context) { why -> close(runtime, why) }
+                 EncriKey.holding.collect { held ->
+                     EncriHold.held(held)
+                     val key = EncriKey.current
+@@ -150,7 +150,7 @@ class EncriProfileSecret(
+                         }
+                         !held && given -> {
+                             given = false
+-                            close(runtime)
++                            close(runtime, "the vault locked")
+                         }
+                     }
+                 }
+@@ -164,12 +164,15 @@ class EncriProfileSecret(
+          * the cards' too. If Gecko has not ended it in [CLOSE_MILLIS], it is ended anyway. After five minutes in the
+          * background too ([EncriHold]). Once.
+          */
+-        private fun close(runtime: GeckoRuntime) {
++        private fun close(
++            runtime: GeckoRuntime,
++            why: String,
++        ) {
+             // A lock during a close in the background, or the other way round, closes nothing more.
+             if (closing) return
+             closing = true
+             val asked = SystemClock.elapsedRealtime()
+-            Log.i(TAG, "browser closes: the vault locked")
++            Log.i(TAG, "browser closes: $why")
+             EncriUnlock.finishAll()
+             // Android Components' engine throws at a shutdown it did not ask for, to hear of it as a crash.
+             runtime.delegate = GeckoRuntime.Delegate {
+-- 
+2.47.3
+

@@ -13,8 +13,9 @@ in the spike first. **Flagged for veto on three points** (below).*
   (W20). The close runs once, whichever comes first.
 - **0020**, the fix of what 0019's first run found (below): the service starts from the browser's first window, before
   the vault's key comes, and is kept; a process that holds the keys in the background without it closes at once; and
-  each close logs why it closes. Written after the runs below, which ran 0019, and not built yet: Gradle was
-  building encriox's series (W30).
+  each close logs why it closes. Written after the runs below, which ran 0019, and built once encriox's series had
+  (W30), in 5 minutes. encriox's 0014 carries the same code, and its build showed it on the G6 (W30): its first window
+  started the service before the vault's key came.
 - **`check-frozen hold` and `holdlock`**: `before`'s start and page, the service and its notification looked for, then
   the home screen; `hold` follows the processes until the close, and reads the page back; `holdlock` waits for the
   owner's tap on Lock. A test phone's passphrase on file is typed into encri's unlock (`encri-screen`, which
@@ -54,5 +55,5 @@ and keeps what its page wrote. **The Lock button is unmeasured**: no tap reached
 #### Unmeasured
 
 - **The Lock button**: a tap on it, and the close at once that a lock of the vault brings.
-- **0020**: not built yet, nor run on a phone.
+- **0020 under the spike's checks**: its code ran in encriox's build alone (W30).
 - **A start of the browser with encri's unlock in front** under 0020, the case its first run found.
