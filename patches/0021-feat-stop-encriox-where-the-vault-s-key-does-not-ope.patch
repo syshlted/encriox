@@ -1,0 +1,280 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 04:18:13 +0000
+Subject: [PATCH] feat: stop encriox where the vault's key does not open its
+ profile
+
+Gecko tells a GeckoView embedder, through ProfileSecretDelegate's new
+onProfileSecretRefused, where the secret it gave does not open the
+profile's KEK, Lockstore's wrong password alone, before anything of the
+profile opens, and waits on its own thread for it to return.
+
+encriox then says so and stops (encriox W17's decision 6, W32): Close
+leaves the profile as it is, for the right key to open again; Start a
+new profile, asked again with Delete, which cannot be undone, deletes
+the profile and the cache Gecko keeps beside it under its keys at the
+next start, before Gecko runs, which makes a new one under the vault's
+key. The questions are the stores' own (W25).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../mozilla/fenix/encri/EncriProfileSecret.kt | 58 +++++++++++++++++++
+ .../org/mozilla/fenix/encri/EncriStores.kt    | 19 +++---
+ .../org/mozilla/fenix/encri/EncriUnlock.kt    |  7 ++-
+ .../org/mozilla/geckoview/GeckoRuntime.java   | 27 +++++++++
+ security/lockstore/ProfileKek.cpp             | 12 ++++
+ 5 files changed, 113 insertions(+), 10 deletions(-)
+
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+index 52611d72c8..32971e7dd5 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+@@ -8,6 +8,7 @@ import android.content.Context
+ import android.os.Process
+ import android.os.SystemClock
+ import android.util.Log
++import java.io.File
+ import javax.crypto.Mac
+ import javax.crypto.spec.SecretKeySpec
+ import kotlin.system.exitProcess
+@@ -38,6 +39,8 @@ class EncriProfileSecret(
+     private val context = context.applicationContext
+ 
+     init {
++        // Before Gecko runs, which holds the profile once it does.
++        renewIfAsked(this.context)
+         // Before any activity is made: encri's screens are started from one of them.
+         EncriUnlock.install(this.context)
+     }
+@@ -55,6 +58,24 @@ class EncriProfileSecret(
+         return derive(key)
+     }
+ 
++    /**
++     * The vault's key does not open the profile, as a replaced `.encriox.key` gives (W17's decision 6): the browser
++     * says so and stops, keeping the profile as it is, unless the user asks for a new one and says so again, which
++     * the next start makes. Gecko waits on its own thread meanwhile, before anything of the profile opens.
++     */
++    override fun onProfileSecretRefused() {
++        Log.i(TAG, "profile secret refused: the vault's key does not open the profile")
++        val renew = runBlocking {
++            EncriStores.ask("profile", REFUSED) == EncriStores.Answer.NEW_PROFILE &&
++                EncriStores.ask("profile", RENEW) == EncriStores.Answer.DELETE
++        }
++        if (renew) {
++            renewal(context).createNewFile()
++            Log.i(TAG, "profile: a new one is asked for, at the next start")
++        }
++        EncriUnlock.stop("the vault's key does not open the profile")
++    }
++
+     companion object {
+         private const val TAG = EncriVault.TAG
+         private const val WAIT_MILLIS = 30_000L
+@@ -66,6 +87,43 @@ class EncriProfileSecret(
+         // The secret is not the vault's key itself, which seals the logins' and the cards' keys too (W6).
+         private val LABEL = "encriox lockstore profile".toByteArray()
+ 
++        // W17's decision 6: what the user is asked where the vault's key does not open the profile, and asked again.
++        private val REFUSED =
++            EncriStores.Question(
++                "Site data",
++                "Your vault's key for encriox does not open its profile, so your cookies, your sites' data and the " +
++                    "cache stay sealed. They are sealed under another key, as they are when .encriox.key in the " +
++                    "vault has been replaced. encriox stops here.\n\nClose leaves them as they are, for the right " +
++                    "key to open again. Start a new profile deletes them, once you have said so again.",
++                listOf(EncriStores.Answer.CLOSE, EncriStores.Answer.NEW_PROFILE),
++            )
++        private val RENEW =
++            EncriStores.Question(
++                "Start a new profile?",
++                "Your cookies, your sites' data, the sites you are signed in to and the cache are deleted for good. " +
++                    "This cannot be undone, and no backup holds them. Your history, bookmarks, logins and cards are " +
++                    "not in the profile, and are kept as they are.\n\nencriox closes, and starts with a new profile " +
++                    "when you open it again.",
++                listOf(EncriStores.Answer.DELETE, EncriStores.Answer.CLOSE),
++            )
++
++        /** Where the user's word for a new profile waits for the next start: Gecko holds the profile meanwhile. */
++        private fun renewal(context: Context) = File(context.filesDir, "encriox-new-profile")
++
++        /**
++         * Deletes the profile, and the cache Gecko keeps beside it under its keys, if the user asked for a new one at
++         * the last start (W17's decision 6). Gecko makes a new one when it starts, under the vault's key. Before
++         * Gecko runs. A deletion that fails is tried again at the next start.
++         */
++        private fun renewIfAsked(context: Context) {
++            val renewal = renewal(context)
++            if (!renewal.exists()) return
++            val caches = context.cacheDir.listFiles { file -> file.name.endsWith(".default") }.orEmpty().toList()
++            val deleted = (listOf(File(context.filesDir, "mozilla")) + caches).all { it.deleteRecursively() }
++            Log.i(TAG, "profile: ${if (deleted) "deleted, for a new one" else "not wholly deleted, tried again next"}")
++            if (deleted) renewal.delete()
++        }
++
+         // The main thread's: a GeckoResult answers on the thread that asked, which needs a Looper.
+         private val following = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt
+index ef279ef277..ebf8622da1 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt
+@@ -98,6 +98,8 @@ object EncriStores {
+         KEEP("Keep"),
+         GO_ON("Go on without them"),
+         OK("OK"),
++        CLOSE("Close"),
++        NEW_PROFILE("Start a new profile"),
+     }
+ 
+     /** A question for [EncriStoresActivity]: up to three answers, the first the alert's positive button. */
+@@ -148,7 +150,7 @@ object EncriStores {
+         var repairFailed: String? = null
+         while (true) {
+             val question = question(store, state, repairFailed) ?: return
+-            when (ask(store, question)) {
++            when (ask(store.label, question)) {
+                 Answer.DELETE -> {
+                     delete(path)
+                     Log.i(TAG, "stores ${store.label} deleted")
+@@ -163,7 +165,7 @@ object EncriStores {
+                                 "unreadable=${r.unreadablePages} dangling=${r.danglingRows}",
+                         )
+                         ask(
+-                            store,
++                            store.label,
+                             Question(
+                                 store.title,
+                                 "${store.subject} are repaired: ${r.rows} rows in ${r.tables} tables are kept. " +
+@@ -254,19 +256,22 @@ object EncriStores {
+         }
+     }
+ 
+-    /** Shows [question] about [store] once the questions before it are answered, and waits for its answer. */
+-    private suspend fun ask(
+-        store: Store,
++    /**
++     * Shows [question] about [label], a store or the profile, once the questions before it are answered, and waits
++     * for its answer.
++     */
++    internal suspend fun ask(
++        label: String,
+         question: Question,
+     ): Answer =
+         asking.withLock {
+-            Log.i(TAG, "stores ${store.label} asks: ${question.answers.joinToString(" ")}")
++            Log.i(TAG, "stores $label asks: ${question.answers.joinToString(" ")}")
+             val answer = CompletableDeferred<Answer>()
+             synchronized(this) { pending = question to answer }
+             EncriUnlock.fromForeground { from -> from.startActivity(Intent(from, EncriStoresActivity::class.java)) }
+             answer.await().also {
+                 synchronized(this) { pending = null }
+-                Log.i(TAG, "stores ${store.label} answered=$it")
++                Log.i(TAG, "stores $label answered=$it")
+             }
+         }
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
+index d9427e5d52..0f5af8cb67 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
+@@ -83,10 +83,11 @@ object EncriUnlock {
+ 
+     /**
+      * Ends the browser without going on: every activity is finished and taken out of the recent apps, then the process
+-     * ends, Gecko with it, before it has opened anything of the profile. For a start the vault did not open to.
++     * ends, Gecko with it, before it has opened anything of the profile. For a start the vault did not open to, or
++     * whose key does not open the profile.
+      */
+-    fun stop(): Nothing {
+-        Log.i(TAG, "browser stops: the vault is not open to it")
++    fun stop(why: String = "the vault is not open to it"): Nothing {
++        Log.i(TAG, "browser stops: $why")
+         val finished = CountDownLatch(1)
+         main.post {
+             finishAll()
+diff --git a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java
+index d357b94b01..b2dc8415a9 100644
+--- a/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java
++++ b/mobile/android/geckoview/src/main/java/org/mozilla/geckoview/GeckoRuntime.java
+@@ -314,6 +314,16 @@ public final class GeckoRuntime implements Parcelable {
+     @AnyThread
+     @Nullable
+     byte[] onProfileSecret();
++
++    /**
++     * Called once, at startup, on Gecko's own thread, where the secret {@link #onProfileSecret} gave
++     * does not open the profile's keys: they stay locked, and none of the profile's databases, its
++     * cache or its sites' storage opens this session. Gecko waits for it to return, before the
++     * profile's databases open, so the embedder may stop there. The keys are kept, and the right
++     * secret opens them at a later start.
++     */
++    @AnyThread
++    default void onProfileSecretRefused() {}
+   }
+ 
+   /**
+@@ -339,6 +349,23 @@ public final class GeckoRuntime implements Parcelable {
+     }
+   }
+ 
++  @WrapForJNI(calledFrom = "gecko")
++  private static void profileSecretRefused() {
++    final GeckoRuntime runtime = sRuntime;
++    final ProfileSecretDelegate delegate =
++        runtime == null || runtime.mSettings == null
++            ? null
++            : runtime.mSettings.getProfileSecretDelegate();
++    if (delegate == null) {
++      return;
++    }
++    try {
++      delegate.onProfileSecretRefused();
++    } catch (final RuntimeException e) {
++      Log.w(LOGTAG, "The profile secret's delegate failed at its refusal", e);
++    }
++  }
++
+   @WrapForJNI(calledFrom = "gecko")
+   private static void wipeProfileSecret(final @NonNull byte[] secret) {
+     Arrays.fill(secret, (byte) 0);
+diff --git a/security/lockstore/ProfileKek.cpp b/security/lockstore/ProfileKek.cpp
+index ca6f1be99a..d8f0feebed 100644
+--- a/security/lockstore/ProfileKek.cpp
++++ b/security/lockstore/ProfileKek.cpp
+@@ -382,6 +382,9 @@ static void SyncProfileKekWithEmbedder() {
+   }
+ 
+   bool existed = false;
++  // Whether the secret was refused: the profile KEK is there, and the secret
++  // does not open it.
++  bool refused = false;
+   nsresult rv = NS_OK;
+   uint32_t moved = 0;
+   const TimeStamp started = TimeStamp::Now();
+@@ -395,6 +398,7 @@ static void SyncProfileKekWithEmbedder() {
+         if (existed) {
+           rv = lockstore->DoUnlockKek(kProfilePasswordKek, secret,
+                                       kCacheForSession);
++          refused = rv == NS_ERROR_ABORT;
+         } else {
+           auto created = lockstore->DoCreateKek("password"_ns, kProfileKekId,
+                                                 secret, kCacheForSession);
+@@ -429,6 +433,14 @@ static void SyncProfileKekWithEmbedder() {
+              "moved from LocalKeys",
+              existed ? "unlocked" : "made", ms, moved));
+   }
++
++#ifdef MOZ_WIDGET_ANDROID
++  // encriox (W17's decision 6): told before anything of the profile opens, so
++  // that it can say so and stop.
++  if (refused) {
++    java::GeckoRuntime::ProfileSecretRefused();
++  }
++#endif
+ }
+ 
+ bool SyncProfileKekAtStartup() {
+-- 
+2.47.3
+
