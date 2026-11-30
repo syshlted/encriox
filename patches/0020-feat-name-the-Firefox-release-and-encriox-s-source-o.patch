@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 04:18:04 +0000
+Subject: [PATCH] feat: name the Firefox release and encriox's source on About
+
+The About screen names the Firefox release encriox is built on, its
+version, tag and the tag's commit, beside the GeckoView line, and where
+encriox's source is, its repository and commit, as MPL-2.0 asks (encriox
+W9, W18). The build is told them by encriox's scripts/build, from
+firefox-release and encriox's repository; a build told none leaves the
+two lines out. In place of Fenix's "produced by Mozilla", it says
+encriox is built on Firefox and is not made, supported or endorsed by
+Mozilla, in every locale (W32).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mobile/android/fenix/app/build.gradle         |  7 +++++++
+ .../fenix/settings/about/AboutFragment.kt     | 21 +++++++++++++++++--
+ .../src/main/res/values/static_strings.xml    |  9 ++++++++
+ 3 files changed, 35 insertions(+), 2 deletions(-)
+
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 39ce92cb96..b5150756bb 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -78,6 +78,13 @@ android {
+ 
+         buildConfigField "String[]", "SUPPORTED_LOCALE_ARRAY", getSupportedLocales()
+         buildConfigField "boolean", "IS_BENCHMARK_BUILD", "false"
++
++        // What the About screen names encriox's build by (encriox W9, W18): the Firefox release it is built on, the
++        // tag and its commit, and encriox's own commit, which scripts/build passes from firefox-release and encriox's
++        // repository. Blank in a build given none, and the About screen leaves their lines out.
++        buildConfigField "String", "ENCRIOX_FIREFOX_TAG", "\"${project.findProperty("encriox.firefoxTag") ?: ""}\""
++        buildConfigField "String", "ENCRIOX_FIREFOX_COMMIT", "\"${project.findProperty("encriox.firefoxCommit") ?: ""}\""
++        buildConfigField "String", "ENCRIOX_COMMIT", "\"${project.findProperty("encriox.commit") ?: ""}\""
+     }
+ 
+     def releaseTemplate = {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt
+index 1a9f9ca087..1af3d374bb 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt
+@@ -167,8 +167,22 @@ class AboutFragment(private val toastHandler: ToastHandler = DefaultToastHandler
+                 val operatingSystemAbbrevation = "OS"
+                 val operatingSystemVersion = "Android ${Build.VERSION.RELEASE}"
+ 
++                // encriox W9, W18: the Firefox release encriox is built on, beside the GeckoView line, and where its
++                // source is, for a build that was told them.
++                val encrioxLines =
++                    if (BuildConfig.ENCRIOX_FIREFOX_TAG.isBlank()) {
++                        ""
++                    } else {
++                        "\n" + getString(
++                            R.string.encriox_about_firefox,
++                            GeckoViewBuildConfig.MOZ_APP_VERSION,
++                            BuildConfig.ENCRIOX_FIREFOX_TAG,
++                            BuildConfig.ENCRIOX_FIREFOX_COMMIT.take(COMMIT_LENGTH),
++                        ) + "\n" + getString(R.string.encriox_about_source, BuildConfig.ENCRIOX_COMMIT.take(COMMIT_LENGTH))
++                    }
++
+                 String.format(
+-                    "%s (Build #%s)%s\n%s: %s\n%s: %s\n%s: %s",
++                    "%s (Build #%s)%s\n%s: %s\n%s: %s\n%s: %s%s",
+                     packageInfo.versionName,
+                     versionCode,
+                     maybeFenixVcsHash,
+@@ -178,12 +192,13 @@ class AboutFragment(private val toastHandler: ToastHandler = DefaultToastHandler
+                     appServicesVersion,
+                     operatingSystemAbbrevation,
+                     operatingSystemVersion,
++                    encrioxLines,
+                 )
+             } catch (e: PackageManager.NameNotFoundException) {
+                 ""
+             }
+ 
+-        val content = getString(R.string.about_content, appName)
++        val content = getString(R.string.encriox_about_content, appName)
+         val buildDate = BuildConfig.BUILD_DATE
+ 
+         binding.aboutText.text = aboutText
+@@ -279,6 +294,8 @@ class AboutFragment(private val toastHandler: ToastHandler = DefaultToastHandler
+     }
+ 
+     companion object {
++        // A commit as the About screen shows it: its first twelve hex digits, Mercurial's short form.
++        private const val COMMIT_LENGTH = 12
+         private const val ABOUT_LICENSE_URL = "about:license"
+     }
+ 
+diff --git a/mobile/android/fenix/app/src/main/res/values/static_strings.xml b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+index 93f964454c..6a1c3bbd43 100644
+--- a/mobile/android/fenix/app/src/main/res/values/static_strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+@@ -19,6 +19,15 @@
+     <!-- Application Services abbreviation used in AboutFragment -->
+     <string name="app_services_abbreviation" translatable="false">AS</string>
+ 
++    <!-- encriox W9, W18: the About screen's word on what encriox is to Mozilla, in place of Fenix's "produced by
++       - Mozilla", in every locale. %1$s is the app's name. -->
++    <string name="encriox_about_content" translatable="false" tools:ignore="BrandUsage">%1$s is built on Firefox, Mozilla’s browser. It is not made, supported or endorsed by Mozilla.</string>
++    <!-- encriox W9: the About screen's line naming the Firefox release encriox is built on, beside the GeckoView line.
++       - %1$s is its version, %2$s its tag and %3$s the tag's commit. -->
++    <string name="encriox_about_firefox" translatable="false" tools:ignore="BrandUsage">Firefox: %1$s (%2$s, %3$s)</string>
++    <!-- encriox W18: where the About screen says encriox's source is, as MPL-2.0 asks. %1$s is encriox's commit. -->
++    <string name="encriox_about_source" translatable="false">Source: github.com/syshlted/encriox, %1$s</string>
++
+     <!-- App preference label for keeping the debug menu (secret settings, secret debug info, nimbus experiments, etc.) permanently revealed -->
+     <string name="preferences_persistent_debug_menu" translatable="false">Keep Debug Menu revealed</string>
+ 
+-- 
+2.47.3
+

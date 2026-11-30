@@ -19,14 +19,15 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 firefox=$(cd "${1:?usage: build <firefox checkout> [debug | release]}" && pwd)
-case ${2:-debug} in
-    debug) task=fenix:assembleDebug ;;
-    # Unsigned: Fenix's release template signs with the debug key unless told not to.
-    release) task="fenix:assembleRelease -PdisableDebugSigning" ;;
-    *) echo "usage: build <firefox checkout> [debug | release]" >&2; exit 2 ;;
-esac
 encri_api=$(cd "${ENCRI_API_DIR:-$here/../../encri-api}" && pwd)
 . "$here/../firefox-release"
+case ${2:-debug} in
+    debug) task=fenix:assembleDebug ;;
+    # Unsigned: Fenix's release template signs with the debug key unless told not to. Its version name is the
+    # release's and encriox's count, 161.0-1; its version code Fenix's, from the build's time (W17's decision 5).
+    release) task="fenix:assembleRelease -PdisableDebugSigning -PversionName=$(cat "$firefox/mobile/android/version.txt")-$ENCRIOX_RELEASE" ;;
+    *) echo "usage: build <firefox checkout> [debug | release]" >&2; exit 2 ;;
+esac
 
 git -C "$firefox" merge-base --is-ancestor "$FIREFOX_COMMIT" HEAD 2>/dev/null ||
     { echo "build: $firefox is not built on $FIREFOX_TAG, $FIREFOX_COMMIT (firefox-release)" >&2; exit 1; }
@@ -61,4 +62,6 @@ rm -rf obj-encriox/gradle/build/mobile/android/fenix/app/intermediates/merged_ja
     obj-encriox/gradle/build/mobile/android/fenix/app/intermediates/incremental/*-mergeJavaRes
 # From the root build, where :geckoview is a project, so that Android Components takes this checkout's GeckoView.
 # shellcheck disable=SC2086 # $task is a task and its flags.
-./mach --no-interactive gradle --console=plain -Pencri.api.dir="$encri_api" $task
+# The About screen names the release and encriox's commit (W9, W18).
+./mach --no-interactive gradle --console=plain -Pencri.api.dir="$encri_api" -Pencriox.firefoxTag="$FIREFOX_TAG" \
+    -Pencriox.firefoxCommit="$FIREFOX_COMMIT" -Pencriox.commit="$(git -C "$here/.." rev-parse HEAD)" $task

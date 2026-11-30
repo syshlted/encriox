@@ -8,3 +8,6 @@
 FIREFOX_REPOSITORY=https://github.com/mozilla-firefox/firefox
 FIREFOX_TAG=FIREFOX_161_0_RELEASE
 FIREFOX_COMMIT=9c70d5d48c866afc2e581d6b7ff6de98a1371d99
+# encriox's own count of its releases on that tag, from 1, which its version name ends in: 161.0-1 (W17's decision 5).
+# Back to 1 whenever FIREFOX_TAG moves.
+ENCRIOX_RELEASE=1
