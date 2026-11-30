@@ -6,6 +6,8 @@
 #
 #   scripts/spike/stage-3/bindings <firefox checkout>
 #
+# OBJDIR names another objdir than stage 3's: encriox's own series builds into `obj-encriox` (W34).
+#
 # mach's own way, `mach uniffi generate`, builds a desktop objdir for it. This reads the megazord stage 3's `build`
 # has just compiled, with the bindgen of Mozilla's toolchain under ~/.mozbuild, which is the one its tree's bindings
 # come from: every other component's must come out as the tree has them, or it stops, and copies nothing. Then run
@@ -14,7 +16,7 @@ set -eu
 
 firefox=$(cd "${1:?usage: bindings <firefox checkout>}" && pwd)
 state=${MOZBUILD_STATE_PATH:-$(dirname "$firefox")/mozbuild}
-objdir=$firefox/obj-encriox-stage-3
+objdir=${OBJDIR:-$firefox/obj-encriox-stage-3}
 megazord=$objdir/aarch64-linux-android/release-megazord/libmegazord.a
 bindgen=$HOME/.mozbuild/embedded-uniffi-bindgen/embedded-uniffi-bindgen
 tree=toolkit/components/uniffi-bindgen-gecko-js/android/components

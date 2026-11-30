@@ -1,0 +1,163 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Whether the sealed stores' keys change at the user's word (W22, W34): a page is visited, for a row of history; the
+# change is asked for through Settings, as a user asks, and the browser must close; at the next start each of places',
+# the logins' and autofill's databases that is there must be written again under its next count's key, its file
+# changed, and the page still in History; and the start after must change nothing more.
+#
+#   scripts/check-rekey <adb serial> [package]
+#
+# For a debuggable build, com.systemhalted.encriox.debug by default, as `run-as` needs, on a phone with a test vault,
+# whose passphrase it types where encri asks (PASSPHRASES, as check-plaintext). It captures nothing of the screen but
+# encri's and the browser's own, to find what to tap. The G6, the S9 or the A20: never the S24 without its owner's word.
+set -eu
+export LC_ALL=C
+here=$(cd "$(dirname "$0")" && pwd)
+serial=${1:?usage: check-rekey <adb serial> [package]}
+package=${2:-com.systemhalted.encriox.debug}
+adb="${ADB:-$HOME/Android/Sdk/platform-tools/adb} -s $serial"
+passphrases=${PASSPHRASES:-$HOME/.config/encri-images/test-vaults}
+port=8644
+marker="ENCRIOX$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+work=$(mktemp -d)
+server=
+trap '[ -z "$server" ] || kill "$server" 2>/dev/null || true; $adb reverse --remove tcp:$port 2>/dev/null || true; rm -rf "$work"' EXIT
+fail() {
+    echo "check-rekey: $*" >&2
+    exit 1
+}
+. "$here/spike/stage-2/encri-screen"
+since=
+mark() { since=$($adb shell date +%s.%N | tr -d '\r' | sed 's/\(\.[0-9][0-9][0-9]\).*/\1/'); }
+log() { $adb logcat -d -v epoch -T "$since" 2>/dev/null; }
+
+# The centre of the first node of the browser's screen whose text is $1, from a dump of it.
+browser_node() {
+    $adb shell rm -f /sdcard/encriox-ui.xml
+    for _ in 1 2 3; do
+        $adb shell uiautomator dump /sdcard/encriox-ui.xml 2>&1 | grep -q 'dumped to' && break
+        sleep 1
+    done
+    $adb exec-out cat /sdcard/encriox-ui.xml 2>/dev/null | python3 -I -c '
+import re, sys
+for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
+    a = dict(re.findall(r"([\w-]+)=\"([^\"]*)\"", node))
+    if a.get("package") == sys.argv[1] and sys.argv[2] in (a.get("text"), a.get("content-desc")):
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", a["bounds"]))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+' "$package" "$1"
+}
+tap() {
+    at=$(browser_node "$1")
+    [ -n "$at" ] || return 1
+    # shellcheck disable=SC2086 # two coordinates
+    $adb shell input tap $at
+}
+
+# Starts the browser, typing the vault's passphrase where encri asks, until Gecko has its secret; answers OK to each
+# of the stores' questions, which a change of their keys asks, until $1 seconds have gone with none.
+start() {
+    $adb shell am force-stop "$package"
+    # Emptied first: a full buffer loses the busiest app's lines first, the browser's, before they are read.
+    $adb logcat -c
+    mark
+    $adb shell cmd statusbar collapse 2>/dev/null || true
+    $adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+    tries=0
+    until log | grep -q 'profile secret given'; do
+        tries=$((tries + 1))
+        [ $tries -le 40 ] || fail "$package did not get the profile's secret"
+        [ -z "$(centre Passphrase)" ] || unlock
+        sleep 1
+    done
+    quiet=0
+    while [ $quiet -lt "$1" ]; do
+        if tap OK; then quiet=0; else quiet=$((quiet + 1)); fi
+        sleep 1
+    done
+}
+
+# Each database's digest and its count, as the browser's files hold them.
+state() {
+    for db in files/places.sqlite databases/logins2.sqlite databases/autofill.sqlite; do
+        printf '%s %s\n' "$db" "$($adb exec-out run-as "$package" cat "$db" 2>/dev/null | sha256sum | cut -c1-16)"
+    done
+    $adb exec-out run-as "$package" cat shared_prefs/encriox_stores.xml 2>/dev/null | grep -o '<int name="[a-z]*" value="[0-9]*"' |
+        sed 's/<int name="\([a-z]*\)" value="\([0-9]*\)"/count \1 \2/' || true
+}
+
+"$here/spike/stage-1/serve" $port "$marker" > "$work/served" 2>&1 &
+server=$!
+$adb reverse tcp:$port tcp:$port >/dev/null
+start 3
+$adb shell am start -a android.intent.action.VIEW -d "http://127.0.0.1:$port/?run=$marker" "$package" >/dev/null
+sleep 15
+$adb shell input keyevent KEYCODE_HOME
+sleep 10
+state > "$work/before"
+echo "== before"; sed 's/^/  /' "$work/before"
+
+# Asked for as a user asks: Settings, scrolled to the change, and its question answered.
+$adb shell am start -a android.intent.action.VIEW -d "fenix-dev://settings" "$package" >/dev/null
+sleep 4
+found=
+for _ in 1 2 3 4 5 6; do
+    if tap "Change the keys of saved data"; then found=1; break; fi
+    $adb shell input swipe 700 2000 700 900 300
+    sleep 1
+done
+[ -n "$found" ] || fail "Settings shows no change of the keys"
+sleep 2
+mark
+tap "Close and change" || fail "the change's question did not come"
+for _ in $(seq 15); do
+    [ -n "$($adb shell pidof "$package" | tr -d '\r')" ] || break
+    sleep 1
+done
+[ -z "$($adb shell pidof "$package" | tr -d '\r')" ] || fail "the browser did not close"
+log | grep 'stores keys to change\|browser closes' | sed 's/^/  /'
+
+echo "== the next start"
+start 8
+log | grep -E 'stores [a-z]+ (state|key|asks|answered)' | sed 's/^[^:]*: /  /'
+state > "$work/after"
+echo "== after"; sed 's/^/  /' "$work/after"
+# The counts the browser kept, not its log, whose buffer a start's lines overrun: each one more than before, and each
+# file there written again.
+status=0
+for db in places logins autofill; do
+    before=$(sed -n "s/^count $db //p" "$work/before"); after=$(sed -n "s/^count $db //p" "$work/after")
+    [ "${after:-0}" -eq $((${before:-0} + 1)) ] || { echo "  $db: its count is ${after:-0}, after ${before:-0}"; status=1; }
+done
+empty=$(printf '' | sha256sum | cut -c1-16)
+for db in files/places.sqlite databases/logins2.sqlite databases/autofill.sqlite; do
+    was=$(sed -n "s|^$db ||p" "$work/before"); now=$(sed -n "s|^$db ||p" "$work/after")
+    [ "$was" = "$empty" ] || [ "$was" != "$now" ] || { echo "  $db: its file is as it was"; status=1; }
+done
+$adb shell am start -a android.intent.action.VIEW -d "fenix-dev://urls_history" "$package" >/dev/null
+sleep 4
+$adb shell rm -f /sdcard/encriox-ui.xml
+# uiautomator finds no window at times while History draws, "null root node", on 162 for seconds: tried again.
+for _ in 1 2 3 4 5 6 7 8; do
+    $adb shell uiautomator dump /sdcard/encriox-ui.xml 2>&1 | grep -q 'dumped to' && break
+    sleep 1
+done
+if $adb exec-out cat /sdcard/encriox-ui.xml 2>/dev/null | grep -q "$marker"; then
+    echo "  History holds the page"
+else
+    echo "  History does not hold the page"
+    status=1
+fi
+
+echo "== the start after"
+start 3
+again=$(log | grep -c -E 'stores [a-z]+ key (changed|kept)' || true)
+echo "  changes: $again"
+[ "$again" -eq 0 ] || status=1
+log | grep -E 'stores [a-z]+ state' | sed 's/^[^:]*: /  /'
+[ $status -eq 0 ] && echo "check-rekey: passed" || echo "check-rekey: FAILED"
+exit $status

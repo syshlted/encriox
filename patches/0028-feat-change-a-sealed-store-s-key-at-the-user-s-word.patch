@@ -1,0 +1,692 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 05:41:37 +0000
+Subject: [PATCH] feat: change a sealed store's key at the user's word
+
+Where a store's key is thought exposed, the user can have it changed
+(W22, decision 2; W34). Settings' "Change the keys of saved data" asks,
+and closes the browser; at the next start, before each store opens it,
+places', the logins' and autofill's databases are each written again,
+every page, under the key of their next count, which the key's label
+carries from the first change on, and the user is told of each.
+
+obfsvfs's rekey copies a database that opens with SQLite's backup into
+a file sealed under the new key, synced, which takes its place as a
+repair's copy does: a change stopped part way is finished at the next
+check, or was never begun. VACUUM INTO cannot write a file obfsvfs
+seals, whose header it shows SQLite with its page size fixed. A check
+that finds a database under another key tries its next count's key
+once, for a change stopped after the new file was in place and before
+its count was kept, in the app's preferences. One that fails leaves
+the database as it was, under its old key, and says so. Places'
+Kotlin binding, checked into the tree, is generated again for it.
+
+What the old key opened stays readable under it, a copy of the old
+file among it: the change protects what is written after.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../mozilla/fenix/encri/EncriDatabaseKeys.kt  |  18 +--
+ .../mozilla/fenix/encri/EncriProfileSecret.kt |  12 ++
+ .../org/mozilla/fenix/encri/EncriStores.kt    | 106 ++++++++++++--
+ .../fenix/settings/SettingsFragment.kt        |  28 ++++
+ .../src/main/res/values/preference_keys.xml   |   2 +
+ .../src/main/res/values/static_strings.xml    |   5 +
+ .../app/src/main/res/xml/preferences.xml      |   6 +
+ .../components/places/src/api/places_api.rs   |  10 ++
+ .../components/places/src/ffi.rs              |   2 +-
+ .../components/places/src/places.udl          |   6 +
+ .../components/support/sql/src/obfsvfs.rs     |   2 +-
+ .../support/sql/src/obfsvfs_repair.rs         | 134 +++++++++++++++++-
+ .../appservices/places/uniffi/places.kt       |  17 +++
+ 13 files changed, 327 insertions(+), 21 deletions(-)
+
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
+index 294eea0cc4..644234545e 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
+@@ -21,14 +21,16 @@ object EncriDatabaseKeys {
+     private const val TAG = EncriVault.TAG
+     private const val HMAC = "HmacSHA256"
+ 
+-    /** places.sqlite's: the history and the bookmarks. */
+-    suspend fun places(): ByteArray = derive("places")
+-
+-    /** logins2.sqlite's: each login's origin and times, with its username and password sealed again inside. */
+-    suspend fun logins(): ByteArray = derive("logins")
+-
+-    /** autofill.sqlite's: the cards and the addresses. */
+-    suspend fun autofill(): ByteArray = derive("autofill")
++    /**
++     * A sealed store's, by its [database]'s label: places.sqlite's, `places`, the history and the bookmarks;
++     * logins2.sqlite's, `logins`, each login's origin and times, with its username and password sealed again inside;
++     * or autofill.sqlite's, `autofill`, the cards and the addresses. At its [count], how many times the user has had it
++     * changed (W22), which its label carries from the first change on, so that the first key is the one it always was.
++     */
++    suspend fun store(
++        database: String,
++        count: Int,
++    ): ByteArray = derive(if (count == 0) database else "$database $count")
+ 
+     /**
+      * The tabs' (W17's decision 2), for Android Components' SealedStorage: the tabs saved for the next start, a
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+index e8b6cbf7eb..7c1dea95e5 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+@@ -183,6 +183,7 @@ class EncriProfileSecret(
+             context: Context,
+             runtime: GeckoRuntime,
+         ) {
++            closer = { why -> close(runtime, why) }
+             following.launch {
+                 EncriHold.install(context) { why -> close(runtime, why) }
+                 EncriKey.holding.collect { held ->
+@@ -230,6 +231,17 @@ class EncriProfileSecret(
+             runtime.shutdown()
+         }
+ 
++        @Volatile
++        private var closer: ((String) -> Unit)? = null
++
++        /**
++         * Closes the browser as a lock does, for [why], once it follows the vault's key: for the user's word that the
++         * sealed stores' keys change, which they do at the next start ([EncriStores.changeKeys]). On the main thread.
++         */
++        fun closeNow(why: String) {
++            closer?.invoke(why) ?: EncriUnlock.stop(why)
++        }
++
+         private fun end(): Nothing {
+             EncriHold.release()
+             Process.killProcess(Process.myPid())
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt
+index ebf8622da1..72ae1db329 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriStores.kt
+@@ -24,6 +24,7 @@ import mozilla.appservices.logins.LoginsApiException
+ import mozilla.appservices.places.uniffi.PlacesApiException
+ import mozilla.appservices.places.uniffi.SealedDatabaseState
+ import mozilla.appservices.places.uniffi.sealedDatabaseCheck
++import mozilla.appservices.places.uniffi.sealedDatabaseRekey
+ import mozilla.appservices.places.uniffi.sealedDatabaseRepair
+ 
+ /**
+@@ -42,9 +43,14 @@ import mozilla.appservices.places.uniffi.sealedDatabaseRepair
+  * each of its opens fails as one of the database's own would have, which the store takes as it always has, so that
+  * nothing is written into it, not even a checkpoint of its log. Sync is off (W17), so the questions say that nothing
+  * deleted or lost comes back.
++ *
++ * Each store's key can be changed at the user's word, where one is thought exposed (W22): at the next start, before
++ * its store opens it, a database that opens is written again under the key of its next count, kept in this app's
++ * preferences, as [changeKeys] says.
+  */
+ object EncriStores {
+     private const val TAG = EncriVault.TAG
++    private const val PREFERENCES = "encriox_stores"
+ 
+     /**
+      * The three sealed stores, each by its database and its key, and what its store is answered for a database the
+@@ -55,7 +61,6 @@ object EncriStores {
+         internal val title: String,
+         internal val subject: String,
+         private val file: (Context) -> File,
+-        private val derive: suspend () -> ByteArray,
+         private val refusal: (String) -> Exception,
+     ) {
+         PLACES(
+@@ -63,7 +68,6 @@ object EncriStores {
+             "History and bookmarks",
+             "Your history and bookmarks",
+             { File(it.filesDir, "places.sqlite") },
+-            EncriDatabaseKeys::places,
+             { PlacesApiException.UnexpectedPlacesException(it) },
+         ),
+         LOGINS(
+@@ -71,7 +75,6 @@ object EncriStores {
+             "Saved logins",
+             "Your saved logins",
+             { it.getDatabasePath("logins2.sqlite") },
+-            EncriDatabaseKeys::logins,
+             { LoginsApiException.UnexpectedLoginsApiException(it) },
+         ),
+         AUTOFILL(
+@@ -79,14 +82,13 @@ object EncriStores {
+             "Saved cards and addresses",
+             "Your saved cards and addresses",
+             { it.getDatabasePath("autofill.sqlite") },
+-            EncriDatabaseKeys::autofill,
+             { AutofillApiException.SqlException(it) },
+         ),
+         ;
+ 
+         internal fun path(context: Context): File = file(context)
+ 
+-        internal suspend fun key(): ByteArray = derive()
++        internal suspend fun key(count: Int): ByteArray = EncriDatabaseKeys.store(label, count)
+ 
+         internal fun refused(): Exception = refusal("$label is kept as it is, at the user's word, and not opened")
+     }
+@@ -137,9 +139,31 @@ object EncriStores {
+             Log.i(TAG, "stores ${store.label} not decided: ${e.message}")
+         }
+         if (store in kept) throw store.refused()
+-        return store.key()
++        return store.key(count(app, store))
++    }
++
++    /**
++     * The user's word that every sealed store's key changes (W22): each database is written again under a new key at
++     * the next start, before its store opens it, as no connection may have it open. Kept before it returns, off the
++     * main thread, as the browser is closed next.
++     */
++    fun changeKeys(context: Context) {
++        val edit = preferences(context).edit()
++        Store.entries.forEach { edit.putBoolean(changeAsked(it), true) }
++        if (!edit.commit()) error("the change of the stores' keys was not kept")
++        Log.i(TAG, "stores keys to change at the next start")
+     }
+ 
++    private fun preferences(context: Context) = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
++
++    /** How many times [store]'s key has been changed, which the label of its key carries. */
++    private fun count(
++        context: Context,
++        store: Store,
++    ) = preferences(context).getInt(store.label, 0)
++
++    private fun changeAsked(store: Store) = "${store.label}.change"
++
+     private suspend fun decide(
+         context: Context,
+         store: Store,
+@@ -147,6 +171,10 @@ object EncriStores {
+         val path = store.path(context)
+         val state = check(context, store) ?: return
+         Log.i(TAG, "stores ${store.label} state=$state")
++        if (state == SealedDatabaseState.OPENS || state == SealedDatabaseState.MISSING) {
++            if (preferences(context).getBoolean(changeAsked(store), false)) change(context, store, state)
++            return
++        }
+         var repairFailed: String? = null
+         while (true) {
+             val question = question(store, state, repairFailed) ?: return
+@@ -157,7 +185,10 @@ object EncriStores {
+                     return
+                 }
+                 Answer.REPAIR -> {
+-                    val repaired = withKey(store) { key -> runCatching { sealedDatabaseRepair(path.path, key) } }
++                    val repaired =
++                        withKey(store, count(context, store)) { key ->
++                            runCatching { sealedDatabaseRepair(path.path, key) }
++                        }
+                     repaired.onSuccess { r ->
+                         Log.i(
+                             TAG,
+@@ -190,15 +221,69 @@ object EncriStores {
+         }
+     }
+ 
++    /**
++     * Writes [store]'s database again, every page, under the key of its next count, as the user asked: its count is
++     * kept, and the question cleared, once the new database is in place. One that is not there yet is made under the
++     * new key. A change that fails leaves the database as it was, under its old key, and says so.
++     */
++    private suspend fun change(
++        context: Context,
++        store: Store,
++        state: SealedDatabaseState,
++    ) {
++        val count = count(context, store)
++        val failed =
++            if (state == SealedDatabaseState.MISSING) {
++                null
++            } else {
++                withKey(store, count) { key ->
++                    withKey(store, count + 1) { new ->
++                        runCatching { sealedDatabaseRekey(store.path(context).path, key, new) }.exceptionOrNull()
++                    }
++                }
++            }
++        val edit = preferences(context).edit().remove(changeAsked(store))
++        if (failed == null) edit.putInt(store.label, count + 1)
++        edit.commit()
++        Log.i(TAG, "stores ${store.label} key " + if (failed == null) "changed: ${count + 1}" else "kept: ${failed.message}")
++        val said =
++            if (failed == null) {
++                "${store.subject} are sealed under a new key. What is written from now on is safe from the old one."
++            } else {
++                "${store.subject} could not be sealed under a new key (${failed.message}), and are as they were."
++            }
++        ask(store.label, Question(store.title, said, listOf(Answer.OK)))
++    }
++
+     /**
+      * What the check finds of [store]'s database, or null if it could not say: the store then opens it as it would.
+-     * How long it took, and the database's size, are logged.
++     * One sealed under another key is checked under its next count's too: a change stopped once the new database was
++     * in place, before its count was kept, which is kept now.
++     */
++    private suspend fun check(
++        context: Context,
++        store: Store,
++    ): SealedDatabaseState? {
++        val count = count(context, store)
++        val state = check(context, store, count)
++        if (state != SealedDatabaseState.WRONG_KEY || check(context, store, count + 1) != SealedDatabaseState.OPENS) {
++            return state
++        }
++        if (!preferences(context).edit().putInt(store.label, count + 1).commit()) error("a count was not kept")
++        Log.i(TAG, "stores ${store.label} key changed, its count kept now: ${count + 1}")
++        return SealedDatabaseState.OPENS
++    }
++
++    /**
++     * What the check finds of [store]'s database under its key at [count], or null if it could not say. How long it
++     * took, and the database's size, are logged.
+      */
+     private suspend fun check(
+         context: Context,
+         store: Store,
++        count: Int,
+     ): SealedDatabaseState? =
+-        withKey(store) { key ->
++        withKey(store, count) { key ->
+             val path = store.path(context)
+             val started = SystemClock.elapsedRealtime()
+             runCatching { sealedDatabaseCheck(path.path, key) }
+@@ -299,9 +384,10 @@ object EncriStores {
+ 
+     private suspend inline fun <T> withKey(
+         store: Store,
++        count: Int,
+         use: (ByteArray) -> T,
+     ): T {
+-        val key = store.key()
++        val key = store.key(count)
+         try {
+             return use(key)
+         } finally {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+index 78f2644ea8..457d119b46 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+@@ -37,8 +37,10 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
+ import java.lang.ref.WeakReference
+ import kotlin.system.exitProcess
+ import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.launch
++import kotlinx.coroutines.withContext
+ import mozilla.components.browser.state.state.selectedOrDefaultSearchEngine
+ import mozilla.components.concept.engine.Engine
+ import mozilla.components.concept.sync.AccountObserver
+@@ -73,6 +75,8 @@ import org.mozilla.fenix.components.Components
+ import org.mozilla.fenix.components.accounts.FenixFxAEntryPoint
+ import org.mozilla.fenix.databinding.AmoCollectionOverrideDialogBinding
+ import org.mozilla.fenix.e2e.SystemInsetsPaddedFragment
++import org.mozilla.fenix.encri.EncriProfileSecret
++import org.mozilla.fenix.encri.EncriStores
+ import org.mozilla.fenix.ext.application
+ import org.mozilla.fenix.ext.components
+ import org.mozilla.fenix.ext.getPreferenceKey
+@@ -475,6 +479,11 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+                     SettingsFragmentDirections.actionSettingsFragmentToDeleteBrowsingDataOnQuitFragment()
+                 }
+ 
++                resources.getString(R.string.pref_key_encriox_change_keys) -> {
++                    askToChangeKeys()
++                    null
++                }
++
+                 resources.getString(R.string.pref_key_notifications) -> {
+                     context?.navigateToNotificationsSettings {}
+                     null
+@@ -611,6 +620,25 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+         return super.onPreferenceTreeClick(preference)
+     }
+ 
++    /**
++     * encriox W22: the sealed stores' keys changed, at the next start, on the user's word, and the browser closed, as
++     * no store may have its database open while it is written again.
++     */
++    private fun askToChangeKeys() {
++        val context = requireContext().applicationContext
++        MaterialAlertDialogBuilder(requireContext())
++            .setTitle(R.string.encriox_change_keys)
++            .setMessage(R.string.encriox_change_keys_message)
++            .setNegativeButton(android.R.string.cancel, null)
++            .setPositiveButton(R.string.encriox_change_keys_confirm) { _, _ ->
++                viewLifecycleOwner.lifecycleScope.launch {
++                    withContext(Dispatchers.IO) { EncriStores.changeKeys(context) }
++                    EncriProfileSecret.closeNow("the user asked for the stores' keys to change")
++                }
++            }
++            .show()
++    }
++
+     private fun setupPreferences(settings: Settings) {
+         val leakKey = getPreferenceKey(R.string.pref_key_leakcanary)
+         val debuggingKey = getPreferenceKey(R.string.pref_key_remote_debugging)
+diff --git a/mobile/android/fenix/app/src/main/res/values/preference_keys.xml b/mobile/android/fenix/app/src/main/res/values/preference_keys.xml
+index 2ad6520929..8f303b4520 100644
+--- a/mobile/android/fenix/app/src/main/res/values/preference_keys.xml
++++ b/mobile/android/fenix/app/src/main/res/values/preference_keys.xml
+@@ -32,6 +32,8 @@
+     <string name="pref_key_enable_ip_protection_locations" translatable="false">pref_key_enable_ip_protection_locations</string>
+     <string name="pref_key_data_choices" translatable="false">pref_key_data_choices</string>
+     <string name="pref_key_delete_browsing_data" translatable="false">pref_key_delete_browsing_data</string>
++    <!-- encriox W22: the sealed stores' keys changed at the user's word. -->
++    <string name="pref_key_encriox_change_keys" translatable="false">pref_key_encriox_change_keys</string>
+     <string name="pref_key_delete_browsing_data_on_quit_preference" translatable="false">pref_key_delete_browsing_data_on_quit_preference</string>
+     <string name="pref_key_notifications" translatable="false">pref_key_notifications</string>
+     <string name="pref_key_local_network_access" translatable="false">pref_key_local_network_access</string>
+diff --git a/mobile/android/fenix/app/src/main/res/values/static_strings.xml b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+index 5b7cf69de9..8c8cf0db6f 100644
+--- a/mobile/android/fenix/app/src/main/res/values/static_strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+@@ -29,6 +29,11 @@
+     <string name="encriox_about_source" translatable="false">Source: github.com/syshlted/encriox, %1$s</string>
+     <!-- encriox W17's decision 3: what the sign-in's screen says, which closes at once. -->
+     <string name="encriox_no_account" translatable="false" tools:ignore="BrandUsage">encriox signs in to no Mozilla account.</string>
++    <!-- encriox W22: the sealed stores' keys changed, at the user's word, where one is thought exposed. -->
++    <string name="encriox_change_keys" translatable="false">Change the keys of saved data</string>
++    <string name="encriox_change_keys_summary" translatable="false">Your history, bookmarks, logins, cards and addresses, sealed again under new keys</string>
++    <string name="encriox_change_keys_message" translatable="false">encriox closes now. When you open it again, your history and bookmarks, your saved logins, and your saved cards and addresses are each written again under a new key, before they open.\n\nWhat is written from then on is safe from the old keys. What they already opened is not: anyone with an old key and a copy of an old file can still read that copy.</string>
++    <string name="encriox_change_keys_confirm" translatable="false">Close and change</string>
+ 
+     <!-- App preference label for keeping the debug menu (secret settings, secret debug info, nimbus experiments, etc.) permanently revealed -->
+     <string name="preferences_persistent_debug_menu" translatable="false">Keep Debug Menu revealed</string>
+diff --git a/mobile/android/fenix/app/src/main/res/xml/preferences.xml b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+index a2df48f3a9..882d5b13bc 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+@@ -172,6 +172,12 @@
+             app:isPreferenceVisible="false"
+             android:title="@string/preferences_data_collection" />
+ 
++        <androidx.preference.Preference
++            android:key="@string/pref_key_encriox_change_keys"
++            app:iconSpaceReserved="false"
++            android:summary="@string/encriox_change_keys_summary"
++            android:title="@string/encriox_change_keys" />
++
+     </androidx.preference.PreferenceCategory>
+ 
+     <PreferenceCategory
+diff --git a/third_party/application-services/components/places/src/api/places_api.rs b/third_party/application-services/components/places/src/api/places_api.rs
+index ac66b3e171..58027c7a6b 100644
+--- a/third_party/application-services/components/places/src/api/places_api.rs
++++ b/third_party/application-services/components/places/src/api/places_api.rs
+@@ -172,6 +172,16 @@ pub fn sealed_database_repair(db_path: impl AsRef<Path>, mut key: Vec<u8>) -> Ap
+     })
+ }
+ 
++/// Writes the sealed database at `db_path` again, every page, under `new_key`, from what it holds under its own
++/// `key`, for a key thought compromised: sql-support's [`sql_support::obfsvfs::rekey`]. No connection may have it open.
++#[handle_error(crate::Error)]
++pub fn sealed_database_rekey(db_path: impl AsRef<Path>, mut key: Vec<u8>, mut new_key: Vec<u8>) -> ApiResult<()> {
++    let rekeyed = normalize_database_path(db_path).map(|path| sql_support::obfsvfs::rekey(&path, &key, &new_key));
++    key.fill(0);
++    new_key.fill(0);
++    Ok(rekeyed??)
++}
++
+ /// The entry-point to the places API. This object gives access to database
+ /// connections and other helpers. It enforces that only 1 write connection
+ /// can exist to the database at once.
+diff --git a/third_party/application-services/components/places/src/ffi.rs b/third_party/application-services/components/places/src/ffi.rs
+index cb9e1ba78b..94504cd919 100644
+--- a/third_party/application-services/components/places/src/ffi.rs
++++ b/third_party/application-services/components/places/src/ffi.rs
+@@ -6,7 +6,7 @@
+ 
+ use crate::api::matcher::{self, search_frecent, SearchParams};
+ pub use crate::api::places_api::{
+-    places_api_new, places_api_new_sealed, sealed_database_check, sealed_database_repair, SealedDatabaseRepair,
++    places_api_new, places_api_new_sealed, sealed_database_check, sealed_database_rekey, sealed_database_repair, SealedDatabaseRepair,
+     SealedDatabaseState,
+ };
+ pub use crate::error::{warn, Result};
+diff --git a/third_party/application-services/components/places/src/places.udl b/third_party/application-services/components/places/src/places.udl
+index 90d78ce358..c2b29430fe 100644
+--- a/third_party/application-services/components/places/src/places.udl
++++ b/third_party/application-services/components/places/src/places.udl
+@@ -32,6 +32,12 @@ namespace places {
+     // database's, and where nothing could be read, each leaving the database as it was.
+     [Throws=PlacesApiError]
+     SealedDatabaseRepair sealed_database_repair(string db_path, bytes key);
++
++    // Writes the sealed database at `db_path` again, every page, under `new_key`, from what it holds under its own
++    // `key`, in a copy that takes its place once whole, for a key thought compromised. No connection may have it open.
++    // Refused where it does not open under `key`, and where a page of it does not read, each leaving it as it was.
++    [Throws=PlacesApiError]
++    void sealed_database_rekey(string db_path, bytes key, bytes new_key);
+ };
+ 
+ // What sealed_database_check finds.
+diff --git a/third_party/application-services/components/support/sql/src/obfsvfs.rs b/third_party/application-services/components/support/sql/src/obfsvfs.rs
+index 2ffd36e62c..1a8a0c12a5 100644
+--- a/third_party/application-services/components/support/sql/src/obfsvfs.rs
++++ b/third_party/application-services/components/support/sql/src/obfsvfs.rs
+@@ -46,7 +46,7 @@ use std::sync::{Mutex, OnceLock};
+ use std::{mem, ptr, slice};
+ use url::Url;
+ 
+-pub use crate::obfsvfs_repair::{check, repair, Repaired, State};
++pub use crate::obfsvfs_repair::{check, rekey, repair, Repaired, State};
+ 
+ /// The page size of a sealed database.
+ pub const PAGE_SIZE: usize = 8192;
+diff --git a/third_party/application-services/components/support/sql/src/obfsvfs_repair.rs b/third_party/application-services/components/support/sql/src/obfsvfs_repair.rs
+index 50f7f6d1fe..3faf775c9c 100644
+--- a/third_party/application-services/components/support/sql/src/obfsvfs_repair.rs
++++ b/third_party/application-services/components/support/sql/src/obfsvfs_repair.rs
+@@ -12,6 +12,8 @@
+ //! - [`repair`] copies what SQLite's recovery can read of a damaged database (`src/recover/`) into a new one sealed
+ //!   under the same key, which takes its place. A page that does not open under its key reads to the recovery as one
+ //!   that holds nothing, and is counted; what it held is lost.
++//! - [`rekey`] writes a database that opens again, every page, under a new key, into a copy that takes its place as a
++//!   repair's does: for a key the user thinks compromised.
+ 
+ use crate::obfsvfs::{self, Error, OnDisk};
+ use crate::warn;
+@@ -134,6 +136,84 @@ pub fn repair(path: &Path, key: &[u8]) -> Result<Repaired, Error> {
+     })
+ }
+ 
++/// Writes the sealed database at `path` again, every page, under `new_key`, from what it holds under its own `key`:
++/// a copy, synced whole, takes its place as a repair's does ([`finish_repair`]), so that a change stopped part way is
++/// either finished at the next check or never begun, and the database is never left without its log under either
++/// key. It protects what is written after, not what the old key already opened. Refused where it does not open under
++/// `key`, and where a page of it does not read, each leaving the database as it was.
++pub fn rekey(path: &Path, key: &[u8], new_key: &[u8]) -> Result<(), Error> {
++    finish_repair(path)?;
++    if matches!(obfsvfs::on_disk(&c_path(path)?), OnDisk::Missing) {
++        return Err(Error::Missing);
++    }
++    // A repair's name for its copy, which neither leaves behind but where it was stopped.
++    let copy = sibling(path, ".repair");
++    remove(&copy)?;
++    let (input_name, input_handle) = obfsvfs::sealed_name_with_handle(path, key)?;
++    let (output_name, output_handle) = obfsvfs::sealed_name_with_handle(&copy, new_key)?;
++    let copied = copy_whole(&input_name, &output_name);
++    obfsvfs::forget(input_handle);
++    obfsvfs::forget(output_handle);
++    let synced = copied.and_then(|()| {
++        std::fs::File::open(&copy).and_then(|file| file.sync_all()).map_err(|e| Error::Io("synced", e))
++    });
++    if let Err(e) = synced {
++        remove(&copy)?;
++        return Err(e);
++    }
++    std::fs::rename(&copy, sibling(path, ".repaired")).map_err(|e| Error::Io("named whole", e))?;
++    sync_directory(path);
++    finish_repair(path)
++}
++
++/// SQLite's backup from the database by `input_name` into a new one by `output_name`, every page written again through
++/// obfsvfs, what its log holds included, then out of its log, so that its file holds every page once it is closed. Not
++/// `VACUUM INTO`, which sets the new file's page size, and cannot: obfsvfs shows SQLite an empty file as a sealed
++/// database's, its page size fixed.
++fn copy_whole(input_name: &Path, output_name: &Path) -> Result<(), Error> {
++    let refused = |what, e: rusqlite::Error| match extended_code(&e) {
++        Some(ffi::SQLITE_AUTH) => Error::WrongKey,
++        _ => Error::Sqlite(what, e),
++    };
++    let input = Connection::open_with_flags(input_name, flags()).map_err(|e| refused("open the database", e))?;
++    input
++        .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
++        .map_err(|e| Error::Sqlite("keep the database's log", e))?;
++    // Read first, where a key not the database's is told as a check's read tells it.
++    input
++        .query_row("SELECT count(*) FROM sqlite_schema", [], |row| row.get::<_, i64>(0))
++        .map_err(|e| refused("read the database", e))?;
++    let output = Connection::open_with_flags(output_name, flags() | OpenFlags::SQLITE_OPEN_CREATE)
++        .map_err(|e| Error::Sqlite("make the database under its new key", e))?;
++    // SAFETY: SQLite's backup, on the handles of two connections that outlive it, finished before either closes.
++    let rc = unsafe {
++        let backup = ffi::sqlite3_backup_init(output.handle(), c"main".as_ptr(), input.handle(), c"main".as_ptr());
++        if backup.is_null() {
++            ffi::sqlite3_extended_errcode(output.handle())
++        } else {
++            let step = ffi::sqlite3_backup_step(backup, -1);
++            let finish = ffi::sqlite3_backup_finish(backup);
++            if step == ffi::SQLITE_DONE {
++                finish
++            } else {
++                step
++            }
++        }
++    };
++    if rc != ffi::SQLITE_OK {
++        return Err(refused("write the database under its new key", rusqlite::Error::SqliteFailure(ffi::Error::new(rc), None)));
++    }
++    let mode: String = output
++        .query_row("PRAGMA journal_mode = DELETE", [], |row| row.get(0))
++        .map_err(|e| Error::Sqlite("take the new database out of its log", e))?;
++    if !mode.eq_ignore_ascii_case("delete") {
++        return Err(Error::Recovery(format!("the new database stayed in journal mode {mode}")));
++    }
++    output.close().map_err(|(_, e)| Error::Sqlite("close the new database", e))?;
++    drop(input);
++    Ok(())
++}
++
+ /// Moves a repair's whole copy, `.repaired`, into the place of the database at `path`, the damaged database's log, its
+ /// log's index and its journal gone first: SQLite would read their frames into the copy as its own. Nothing if there
+ /// is none.
+@@ -419,7 +499,11 @@ mod test {
+     }
+ 
+     fn rows(path: &Path) -> rusqlite::Result<i64> {
+-        open(path, &KEY)?.query_row("SELECT count(*) FROM t WHERE v LIKE ?", [format!("{MARKER}%")], |r| r.get(0))
++        rows_under(path, &KEY)
++    }
++
++    fn rows_under(path: &Path, key: &[u8]) -> rusqlite::Result<i64> {
++        open(path, key)?.query_row("SELECT count(*) FROM t WHERE v LIKE ?", [format!("{MARKER}%")], |r| r.get(0))
+     }
+ 
+     /// The directory's files and what each holds, but the log's index, which any open may make again.
+@@ -593,6 +677,54 @@ mod test {
+         assert_eq!(rows(&path).unwrap(), 2300 - lost);
+     }
+ 
++    #[test]
++    fn test_rekey_writes_every_page_again_under_the_new_key_and_the_log_with_it() {
++        let (copy, path) = made(2000, 300);
++        let before = std::fs::read(&path).unwrap();
++        rekey(&path, &KEY, &OTHER_KEY).unwrap();
++        let names: Vec<_> = files(copy.path()).into_iter().map(|(name, _)| name).collect();
++        assert_eq!(names, ["places.sqlite"]);
++        assert_eq!(check(&path, &KEY).unwrap(), State::WrongKey);
++        assert_eq!(check(&path, &OTHER_KEY).unwrap(), State::Opens);
++        assert_eq!(rows_under(&path, &OTHER_KEY).unwrap(), 2300);
++        // No page of the file is the old file's: each is sealed again, under the new key.
++        let after = std::fs::read(&path).unwrap();
++        for (page, sealed) in after.chunks(PAGE_SIZE).enumerate() {
++            assert!(before.chunks(PAGE_SIZE).all(|old| old[..] != sealed[..]), "page {}", page + 1);
++        }
++    }
++
++    #[test]
++    fn test_rekey_under_another_key_or_of_a_damaged_database_is_refused_and_changes_nothing() {
++        let (copy, path) = made(500, 100);
++        let before = files(copy.path());
++        assert!(matches!(rekey(&path, &OTHER_KEY, &KEY), Err(Error::WrongKey)));
++        assert_eq!(files(copy.path()), before);
++        damage(&path, leaves(&path)[0].0);
++        let before = files(copy.path());
++        assert!(matches!(rekey(&path, &KEY, &OTHER_KEY), Err(Error::Sqlite(..))));
++        assert_eq!(files(copy.path()), before);
++        assert!(matches!(rekey(&copy.path().join("none.sqlite"), &KEY, &OTHER_KEY), Err(Error::Missing)));
++    }
++
++    #[test]
++    fn test_a_rekey_stopped_once_its_copy_was_whole_is_finished_under_the_new_key() {
++        let (copy, path) = made(2000, 300);
++        // Stopped where its copy is whole and the database's log is gone: what the log held is in the copy alone.
++        let elsewhere = tempfile::tempdir().unwrap();
++        let other = elsewhere.path().join("places.sqlite");
++        std::fs::copy(&path, &other).unwrap();
++        std::fs::copy(sibling(&path, "-wal"), sibling(&other, "-wal")).unwrap();
++        rekey(&other, &KEY, &OTHER_KEY).unwrap();
++        std::fs::copy(&other, sibling(&path, ".repaired")).unwrap();
++        remove_file(&sibling(&path, "-wal")).unwrap();
++        // The next start's check, under the key the count still names, finishes it, and finds the new key's.
++        assert_eq!(check(&path, &KEY).unwrap(), State::WrongKey);
++        let names: Vec<_> = files(copy.path()).into_iter().map(|(name, _)| name).collect();
++        assert_eq!(names, ["places.sqlite"]);
++        assert_eq!(rows_under(&path, &OTHER_KEY).unwrap(), 2300);
++    }
++
+     #[test]
+     fn test_repair_under_another_key_is_refused_and_changes_nothing() {
+         let (copy, path) = made(500, 100);
+diff --git a/toolkit/components/uniffi-bindgen-gecko-js/android/components/places/android/src/main/java/mozilla/appservices/places/uniffi/places.kt b/toolkit/components/uniffi-bindgen-gecko-js/android/components/places/android/src/main/java/mozilla/appservices/places/uniffi/places.kt
+index 0a1e9d6d97..dd340c9242 100644
+--- a/toolkit/components/uniffi-bindgen-gecko-js/android/components/places/android/src/main/java/mozilla/appservices/places/uniffi/places.kt
++++ b/toolkit/components/uniffi-bindgen-gecko-js/android/components/places/android/src/main/java/mozilla/appservices/places/uniffi/places.kt
+@@ -680,6 +680,8 @@ internal object IntegrityCheckingUniffiLib {
+     ): Int
+     external fun uniffi_places_checksum_func_sealed_database_check(
+     ): Int
++    external fun uniffi_places_checksum_func_sealed_database_rekey(
++    ): Int
+     external fun uniffi_places_checksum_func_sealed_database_repair(
+     ): Int
+     external fun uniffi_places_checksum_method_placesapi_new_connection(
+@@ -896,6 +898,8 @@ internal object UniffiLib {
+     ): Long
+     external fun uniffi_places_fn_func_sealed_database_check(`dbPath`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+     ): RustBuffer.ByValue
++    external fun uniffi_places_fn_func_sealed_database_rekey(`dbPath`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,`newKey`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
++    ): Unit
+     external fun uniffi_places_fn_func_sealed_database_repair(`dbPath`: RustBuffer.ByValue,`key`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+     ): RustBuffer.ByValue
+     external fun ffi_places_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
+@@ -5522,6 +5526,19 @@ public typealias FfiConverterTypeVisitTransitionSet = FfiConverterInt
+     }
+     
+ 
++    @Throws(PlacesApiException::class) fun `sealedDatabaseRekey`(`dbPath`: kotlin.String, `key`: kotlin.ByteArray, `newKey`: kotlin.ByteArray)
++        = 
++    uniffiRustCallWithError(PlacesApiException) { _status ->
++    UniffiLib.uniffi_places_fn_func_sealed_database_rekey(
++    
++        
++        FfiConverterString.lower(`dbPath`),
++        FfiConverterByteArray.lower(`key`),
++        FfiConverterByteArray.lower(`newKey`),_status)
++}
++    
++    
++
+     @Throws(PlacesApiException::class) fun `sealedDatabaseRepair`(`dbPath`: kotlin.String, `key`: kotlin.ByteArray): SealedDatabaseRepair {
+             return FfiConverterTypeSealedDatabaseRepair.lift(
+     uniffiRustCallWithError(PlacesApiException) { _status ->
+-- 
+2.47.3
+
