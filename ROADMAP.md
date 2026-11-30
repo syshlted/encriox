@@ -192,14 +192,17 @@ sources are there, and are not repeated here:
    - **What the spikes left**: ~~closing at a lock, carried from the spike's patch 0012 (W20)~~ carried (W30); ~~Fenix's
      records of pages, L~~ **the saved tabs, a collection's tabs and a closed tab's history sealed, every thumbnail,
      every icon, the downloads list and Gecko's service workers in memory, 2026-11-27 (W32)**, a page's marker in no
-     file on the G6; owed, five Room databases, recently closed tabs' list, collections, tab groups, pinned top sites
-     and web apps' manifests; ~~Mozilla's services off, M~~ **off but Remote Settings and Safe Browsing (W32)**,
-     with `scripts/check-servers` written, owed its run on a phone with network, and Firefox accounts' and Sync's entry
-     points; ~~a key that does not open the profile, S~~ **done (W32)**, measured on the G6; ~~the About screen's line,
+     file on the G6; ~~owed, five Room databases, recently closed tabs' list, collections, tab groups, pinned top
+     sites and web apps' manifests~~ **eight Room databases of pages kept in memory and sealed whole, and *Listen to
+     Page* off, 2026-11-28 (W33)**; ~~Mozilla's services off, M~~ **off but Remote Settings and Safe Browsing (W32)**,
+     with `scripts/check-servers` written, owed its run on a phone with network, and ~~Firefox accounts' and Sync's
+     entry points~~ **every way to a Mozilla account closed (W33)**;
+     ~~a key that does not open the profile, S~~ **done (W32)**, measured on the G6; ~~the About screen's line,
      naming the Firefox release and where the source is (W9, W18), and the version, S~~ **done (W32)**.
    - **The checks**, from the spikes' ~~`check-plaintext`~~ **`scripts/check-plaintext`, and `check-servers`, 2026-11-27
      (W32)**, `check-lockstore`, `check-unlock` and `check-stopped`, run by the script that follows each Firefox
-     release (W9), M.
+     release (W9), M. The spikes' drive their gate, which W30 kept out of encriox: a harness of encriox's own in its
+     debug build, or checks that drive its screens, is the user's to say (W33).
    - **The key and the registry**: ~~the user makes encriox's key on the key machine with encri's kit (encri D141)~~
      **made 2026-11-20**, `encriox-app-signing`, with a transparency key of its own, by the suite's key tool, each
      password in its store and seen by no one (the superproject's `keys/`); then ~~its entry in encri-api's registry,
@@ -249,6 +252,8 @@ sources are there, and are not repeated here:
 - **App-level security controls**, which the user expects users to benefit from (W10), and kept on the roadmap at the
   user's word of 2026-11-20. With them, the two other ways of keeping encriox's key: wrapped by a Keystore key of its
   own, or by encri for its package (`open-questions.md`). Which controls they are is not decided.
+- **Fenix's Room databases sealed page by page**, where they are sealed whole now (W33, flag 1, confirmed for now):
+  the user's to take up again, far off.
 
 ## Bugs
 
@@ -300,5 +305,11 @@ Found 2026-11-27, the first three fixed (W32):
   word, and in the spike every tab with it, as its tabs are private; the S24's user took it for one on 2026-11-27, its
   log saying *browser closes: 300s in the background* and Android recording no crash. encriox keeps its tabs, sealed.
   A notification left behind, saying it closed and why, is the user's to decide (W27).
+
+Found 2026-11-28, fixed (W33):
+
+- ~~**S3 — A crash is followed by a second**, where the foreground service was started: Android starts it again in a
+  process with no window, and ends that process when it does not go into the foreground.~~ Fixed: it goes into the
+  foreground and stops (patch 0014). Read in the log, not seen again on demand.
 
 What the records left open, the study's *Open questions* included, is in `docs/decisions/open-questions.md`.

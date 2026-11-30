@@ -24,7 +24,7 @@ This brief is level 1; full records are in `docs/decisions/`.
 
 ## What the series holds
 
-Twenty-three patches on Firefox 161.0 (W30, W32): stage 3's sealing, encriox's build type and package, its Gecko
+Twenty-five patches on Firefox 161.0 (W30, W32, W33): stage 3's sealing, encriox's build type and package, its Gecko
 prefs, the spikes' patches that are encriox's, rewritten without the gate, its name, and what the spikes left:
 
 | Patch | What it carries | From the spikes |
@@ -42,7 +42,7 @@ prefs, the spikes' patches that are encriox's, rewritten without the gate, its n
 | 0011 | Lockstore's other switches, a private tab's media in memory, no login offered from a private tab | stage 2's config |
 | 0012 | the embedder's secret for the profile's keys, every store following it, Lockstore's log truncated | stage 2's 0005, 0007, 0009 (W14) |
 | 0013 | encri-api's client from source into Fenix; minSdk 27 | stage 1's 0001, stage 2's 0003 |
-| 0014 | `.encriox.key` in the vault, the unlock at start, Gecko's secret, the close at a lock, the foreground service | stage 1's 0010, 0016; stage 2's 0006, 0010, 0012; stage 3's 0019 |
+| 0014 | `.encriox.key` in the vault, the unlock at start, Gecko's secret, the close at a lock, the foreground service, stopped where Android starts it again (W33) | stage 1's 0010, 0016; stage 2's 0006, 0010, 0012; stage 3's 0019 |
 | 0015 | the logins' and the cards' keys sealed with encriox's key, and the stores' wait on themselves fixed | stage 1's 0015, 0017 to 0019 |
 | 0016 | places', the logins' and autofill's database keys, and the prompt at start | stage 3's 0004, 0013 to 0017 |
 | 0017 | downloads into the vault, whole or not at all | stage 1's 0003, 0008, 0020 |
@@ -52,10 +52,12 @@ prefs, the spikes' patches that are encriox's, rewritten without the gate, its n
 | 0021 | a vault's key that does not open the profile stops the browser, and a new profile, asked twice | none (W32) |
 | 0022 | Mozilla's services off, but Remote Settings' lists and Safe Browsing | none (W32) |
 | 0023 | the tabs sealed, every thumbnail and icon, the downloads list and service workers in memory | stage 1's 0013 (W32) |
+| 0024 | `SealedRoom`: eight Room databases of pages in memory, sealed whole on disk; the crash reporter's in memory; *Listen to Page* off | none (W33) |
+| 0025 | Firefox accounts and Sync off: the sign-in's screen closes, and every way into it is gone | none (W33) |
 
 **The gate stays in the spikes**, with the loopback server, every tab private, the benches and the StrictMode that
-never kills. **What is still Fenix's**: its icons and wordmark, its strings that name Firefox or Mozilla's services,
-Firefox accounts' and Sync's entry points, and five Room databases of pages (`ROADMAP.md`, item 6).
+never kills. **What is still Fenix's**: its icons and wordmark, and its strings that name Firefox or Mozilla's services
+(`ROADMAP.md`, item 6).
 
 ## Rules that hold here
 
@@ -107,6 +109,13 @@ Firefox accounts' and Sync's entry points, and five Room databases of pages (`RO
 - **Android Components' `CrashReporter` requires a service**: given none, it ends the app at its start (W32).
 - **Android 9 starts a foreground service again after its process ends**, for all its `START_NOT_STICKY`, and the app
   with it: stop the service before ending the process (W32).
+- **Android's open helper opens a database it migrated again**, which in memory is empty: `SealedRoom` migrates an
+  image in the transaction that loads it, or the open loads and migrates it without end (W33).
+- **Room 2.8 opens its database by name**, and refuses an in-memory helper, whose name is null: `SealedRoom`'s answers
+  to the name Room asks for (W33).
+- **`Context.getDatabasePath` reads the disk**, and the components build their databases on the main thread, where the
+  debug build's StrictMode ends the app: `SealedRoom` finds its files when it first uses them (W33).
+- **`adb shell` hands its words to the phone's shell**: a URL with `&` is quoted again for it (W33).
 - **The G6 has no network**: Wi-Fi does not join, and `check-servers` refuses it; `check-plaintext` serves its page
   through `adb reverse`, and needs none.
 - **mach makes a virtualenv for each new checkout**, and Firefox 160's requirements ask for pyyaml 6.0.3 under a
@@ -143,10 +152,10 @@ Firefox accounts' and Sync's entry points, and five Room databases of pages (`RO
 | W28 | The series builds again; a damaged header is damage; a stopped repair is finished; what a tag says |
 | W30 | The series on 161.0, nineteen patches: a build type and package, prefs, the spikes' patches, the name |
 | W32 | Patches 0020 to 0023: About and the version, a refused key, Mozilla's services off, records of pages; two checks |
+| W33 | Patches 0024 and 0025: Room's databases sealed whole, no Mozilla account; 0014's service stopped after a crash |
 
 ## Open here
 
-- The rest of `ROADMAP.md`'s item 6: the Room databases of pages, Firefox accounts' and Sync's
-  entry points, `check-servers` on a phone with network, the other checks and the script that follows each release,
-  the icons, and the first usable build, signed.
-- W26's, W30's and W32's flags.
+- The rest of `ROADMAP.md`'s item 6: `check-servers` on a phone with network, the other checks, which need a harness
+  or the screens (W33), and the script that follows each release, the icons, and the first usable build, signed.
+- W26's, W30's, W32's and W33's flags.

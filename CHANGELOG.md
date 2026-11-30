@@ -4,6 +4,16 @@ What happened, newest first. Why is in `docs/decisions/`, and what is next is in
 
 ## Unreleased
 
+### Fenix's Room databases sealed, and no Mozilla account (2026-11-28)
+
+The series grew to twenty-five patches (W33). Fenix's Room databases of pages, its pinned sites, collections, closed
+tabs, sites' permissions and the rest, are kept in memory, and on disk only as an image of each sealed under a key
+from the vault's; one Firefox wrote in the clear is sealed and deleted at the first start. The crash reporter's is in
+memory, and *Listen to Page*, which writes a page's text spoken to the cache, is off. Every way to a Mozilla account is
+gone, in Settings, the menus, the tabs tray, the share sheets, the onboarding, Autofill and the bookmarks, and the
+sign-in's own screen says encriox signs in to none. On the G6, a page's marker is in no file, a closed tab's address
+among them. A crash no longer brings a second, through the foreground service Android starts again.
+
 ### What the spikes left: the About screen, a refused key, Mozilla's services and the records of pages (2026-11-27)
 
 The series grew to twenty-three patches (W32). The About screen names the Firefox release encriox is built on and
