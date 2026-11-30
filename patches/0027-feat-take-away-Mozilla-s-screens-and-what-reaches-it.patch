@@ -1,0 +1,259 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 05:41:33 +0000
+Subject: [PATCH] feat: take away Mozilla's screens, and what reaches it when
+ asked
+
+Mozilla's services are off but Remote Settings' lists and Safe
+Browsing (W17's decision 3, W32); what the user can still send it, and
+the screens that speak for it, go too (W34):
+
+- Page summaries, which sends a page's text to Mozilla's language
+  model service, off in every channel, its secret toggle gone, as
+  Listen to Page is;
+- Report broken site, which sends the page's address to webcompat.com,
+  gone from the menu;
+- Firefox Suggest, on in the debug build and Nightly, whose online
+  suggestions ask Mozilla's Merino with what is typed, off in every
+  channel, with its rows in the search settings;
+- Settings' Data collection, telemetry, studies and marketing data,
+  none of which reaches Mozilla, gone, and from Settings' search;
+- the onboarding's cards for Mozilla's terms of use and privacy notice
+  and for marketing data, a tab's crash page's box to send Mozilla the
+  report, the notification channel for tabs from other Firefox
+  devices, the search settings' switch for synced tabs, and the About
+  screen's links to Firefox's release notes, support, privacy notice
+  and rights.
+
+AI controls stays: its switches block the rest, and are kept in the
+app.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../java/org/mozilla/fenix/FeatureFlags.kt    |  7 ++--
+ .../fenix/components/NotificationManager.kt   | 14 +-------
+ .../components/SettingsSearchProviders.kt     |  2 +-
+ .../configuration/BrowserMenuConfiguration.kt |  3 +-
+ .../mozilla/fenix/crashes/CrashContentView.kt |  5 +--
+ .../fenix/onboarding/view/OnboardingMapper.kt |  3 ++
+ .../fenix/settings/SecretSettingsFragment.kt  |  3 +-
+ .../fenix/settings/about/AboutFragment.kt     | 32 +------------------
+ .../java/org/mozilla/fenix/utils/Settings.kt  |  3 +-
+ .../app/src/main/res/xml/preferences.xml      |  2 ++
+ .../res/xml/search_settings_preferences.xml   |  1 +
+ 11 files changed, 22 insertions(+), 53 deletions(-)
+
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FeatureFlags.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FeatureFlags.kt
+index dffadf4603..b2589906fe 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FeatureFlags.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FeatureFlags.kt
+@@ -16,8 +16,11 @@ object FeatureFlags {
+     /** Pull-to-refresh allows you to pull the web content down far enough to have the page to reload. */
+     const val PULL_TO_REFRESH_ENABLED = true
+ 
+-    /** Allows users to enable Firefox Suggest. */
+-    const val FX_SUGGEST = true
++    /**
++     * Allows users to enable Firefox Suggest. encriox (W34): never, in any channel, as its online suggestions ask
++     * Mozilla's Merino with what is typed.
++     */
++    const val FX_SUGGEST = false
+ 
+     /**
+      * Disables the Onboarding feature for debug builds by default. Set this to `true` if you need to access the
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/NotificationManager.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/NotificationManager.kt
+index f3b931a663..4203b9730a 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/NotificationManager.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/NotificationManager.kt
+@@ -45,19 +45,7 @@ class NotificationManager(
+         const val RECEIVE_TABS_CHANNEL_ID = "ReceivedTabsChannel"
+     }
+ 
+-    init {
+-        // Create the notification channels we are going to use, but only on API 26+ because the NotificationChannel
+-        // class is new and not in the support library.
+-        createNotificationChannel(
+-            RECEIVE_TABS_CHANNEL_ID,
+-            // Pick 'high' because this is a user-triggered action that is expected to be part of a continuity flow.
+-            // That is, user is expected to be waiting for this notification on their device; make it obvious.
+-            NotificationManager.IMPORTANCE_HIGH,
+-            // Name and description are shown in the 'app notifications' settings for the app.
+-            context.getString(R.string.fxa_received_tab_channel_name),
+-            context.getString(R.string.fxa_received_tab_channel_description),
+-        )
+-    }
++    // encriox (W34): no channel for tabs received from other Firefox devices, as there is no Mozilla account.
+ 
+     private val logger = Logger("NotificationManager")
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
+index 546439ac48..0e88d6db4c 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
+@@ -29,7 +29,7 @@ internal fun settingsSearchProviders(
+     summarizationFeatureConfiguration: SummarizationFeatureDiscoveryConfiguration
+ ): List<SettingsSearchProvider> =
+     listOf(
+-        DataChoicesSearchProvider,
++        // encriox (W34): Data collection is not shown, so it is not found.
+         AIControlsSearchProvider,
+         PageSummariesSettingsSearchProvider(summarizationFeatureConfiguration),
+         // encriox (W33): Firefox Labs is not shown, so it is not found.
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/BrowserMenuConfiguration.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/BrowserMenuConfiguration.kt
+index 849d9a2285..557c4d3252 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/BrowserMenuConfiguration.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/BrowserMenuConfiguration.kt
+@@ -26,7 +26,6 @@ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Passwords
+ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Print
+ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Quit
+ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Refresh
+-import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.ReportBrokenSite
+ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.SaveAsPdf
+ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.SaveToCollection
+ import org.mozilla.fenix.components.menu.configuration.FenixMenuItem.Settings
+@@ -136,7 +135,7 @@ object BrowserMenuConfiguration {
+                                     Translate,
+                                     SummarizePage,
+                                     MoveToNormalTabs,
+-                                    ReportBrokenSite,
++                                    // encriox (W34): no report of a site to webcompat.com or Mozilla.
+                                     Shortcut,
+                                     AddToHomeScreen,
+                                     SaveToCollection,
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/crashes/CrashContentView.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/crashes/CrashContentView.kt
+index 4dcb522e76..9083773683 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/crashes/CrashContentView.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/crashes/CrashContentView.kt
+@@ -93,8 +93,9 @@ constructor(
+ 
+     private fun bindCheckboxState() {
+         binding.sendCrashCheckbox.apply {
+-            visibility = if (controller.isCrashReportCheckboxVisible()) VISIBLE else GONE
+-            isChecked = controller.isCrashReportCheckboxInitiallyChecked()
++            // encriox (W34): no crash is reported to Mozilla.
++            visibility = GONE
++            isChecked = false
+         }
+     }
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt
+index 169db38f7d..dd2f0b6ca8 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt
+@@ -79,6 +79,9 @@ private fun OnboardingCardData.isCardEnabled(showDefaultBrowserPage: Boolean): B
+         OnboardingCardType.DEFAULT_BROWSER -> enabled && showDefaultBrowserPage
+         // encriox (W17's decision 3): no Mozilla account to sign in to.
+         OnboardingCardType.SYNC_SIGN_IN -> false
++        // encriox (W34): Mozilla's terms and privacy notice are not encriox's, which sends Mozilla nothing, nor asks
++        // for marketing data.
++        OnboardingCardType.TERMS_OF_SERVICE, OnboardingCardType.MARKETING_DATA -> false
+         else -> enabled
+     }
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt
+index ee72da9b8d..97b1240d65 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt
+@@ -327,7 +327,8 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
+         }
+ 
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_shake_to_summarize).apply {
+-            isVisible = Config.channel.isNightlyOrDebug
++            // encriox (W34): off for good (Settings.shakeToSummarizeFeatureFlagEnabled).
++            isVisible = false
+             isChecked = settings.shakeToSummarizeFeatureFlagEnabled
+             onPreferenceChangeListener = SharedPreferenceUpdater()
+         }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt
+index 1af3d374bb..0377c4a445 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt
+@@ -207,42 +207,12 @@ class AboutFragment(private val toastHandler: ToastHandler = DefaultToastHandler
+     }
+ 
+     private fun populateAboutList(): List<AboutPageItem> {
+-        val context = requireContext()
+-
++        // encriox (W34): not Mozilla's release notes, support, privacy notice or rights, which are Firefox's.
+         return listOf(
+-            AboutPageItem(
+-                AboutItem.ExternalLink(
+-                    WHATS_NEW,
+-                    SupportUtils.WHATS_NEW_URL,
+-                ),
+-                // Note: Fenix only has release notes for 'Release' versions, NOT 'Beta' & 'Nightly'.
+-                getString(R.string.about_whats_new, getString(R.string.firefox)),
+-            ),
+-            AboutPageItem(
+-                AboutItem.ExternalLink(
+-                    SUPPORT,
+-                    SupportUtils.getSumoURLForTopic(context, SupportUtils.SumoTopic.HELP),
+-                ),
+-                getString(R.string.about_support),
+-            ),
+             AboutPageItem(
+                 AboutItem.Crashes,
+                 getString(R.string.about_crashes),
+             ),
+-            AboutPageItem(
+-                AboutItem.ExternalLink(
+-                    PRIVACY_NOTICE,
+-                    SupportUtils.getMozillaPageUrl(SupportUtils.MozillaPage.PRIVACY_NOTICE),
+-                ),
+-                getString(R.string.about_privacy_notice),
+-            ),
+-            AboutPageItem(
+-                AboutItem.ExternalLink(
+-                    RIGHTS,
+-                    SupportUtils.getSumoURLForTopic(context, SupportUtils.SumoTopic.YOUR_RIGHTS),
+-                ),
+-                getString(R.string.about_know_your_rights),
+-            ),
+             AboutPageItem(
+                 AboutItem.ExternalLink(LICENSING_INFO, ABOUT_LICENSE_URL),
+                 getString(R.string.about_licensing_information),
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+index a18a25e3c9..f3cf240a43 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+@@ -2870,7 +2870,8 @@ class Settings(
+     var shakeToSummarizeFeatureFlagEnabled by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_enable_shake_to_summarize),
+-            default = { FxNimbus.features.shakeToSummarize.value().enabled },
++            // encriox (W34): off in every channel, as it sends a page's text to Mozilla's language model service.
++            default = { false },
+         )
+ 
+     /**
+diff --git a/mobile/android/fenix/app/src/main/res/xml/preferences.xml b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+index 712b30472d..a2df48f3a9 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+@@ -165,9 +165,11 @@
+             app:iconSpaceReserved="false"
+             android:title="@string/preferences_notifications" />
+ 
++        <!-- encriox (W34): no data reaches Mozilla to choose (W32). -->
+         <androidx.preference.Preference
+             android:key="@string/pref_key_data_choices"
+             app:iconSpaceReserved="false"
++            app:isPreferenceVisible="false"
+             android:title="@string/preferences_data_collection" />
+ 
+     </androidx.preference.PreferenceCategory>
+diff --git a/mobile/android/fenix/app/src/main/res/xml/search_settings_preferences.xml b/mobile/android/fenix/app/src/main/res/xml/search_settings_preferences.xml
+index 1549c8de6d..681f96a97e 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/search_settings_preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/search_settings_preferences.xml
+@@ -80,6 +80,7 @@
+             app:iconSpaceReserved="false"
+             android:defaultValue="true"
+             android:key="@string/pref_key_search_synced_tabs"
++            app:isPreferenceVisible="false"
+             android:title='@string/preferences_search_synced_tabs' />
+         <SwitchPreferenceCompat
+             app:iconSpaceReserved="false"
+-- 
+2.47.3
+
