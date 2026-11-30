@@ -1,0 +1,105 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Whether a page leaves anything of itself in encriox's data in the clear (W22, point 3; ROADMAP.md, item 6): the
+# first of encriox's checks, from the stage 1 spike's.
+#
+#   scripts/check-plaintext <adb serial> [package]
+#
+# A page from the spike's `serve`, reached through `adb reverse`, so that no network is needed, writes a fresh marker
+# into every store a page can reach, in a normal tab, and its address carries the marker too. The browser is then sent
+# home, and left SETTLE seconds, 60 by default, to write what it writes; its whole data directory and its external one
+# are copied here and searched for the marker, as ASCII and as UTF-16. Each file that holds it is named, and the check
+# fails if there is one.
+#
+# For a debuggable build, com.systemhalted.encriox.debug by default, as `run-as` needs. Where encri asks, it types the
+# test vault's passphrase on file, as the spikes' checks do (PASSPHRASES, ~/.config/encri-images/test-vaults by
+# default). It captures nothing of the screen but encri's own, to find its passphrase field.
+set -eu
+export LC_ALL=C
+here=$(cd "$(dirname "$0")" && pwd)
+serial=${1:?usage: check-plaintext <adb serial> [package]}
+package=${2:-com.systemhalted.encriox.debug}
+adb="${ADB:-$HOME/Android/Sdk/platform-tools/adb} -s $serial"
+passphrases=${PASSPHRASES:-$HOME/.config/encri-images/test-vaults}
+port=8643
+marker="ENCRIOX$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+work=$(mktemp -d)
+server=
+trap '[ -z "$server" ] || kill "$server" 2>/dev/null || true; $adb reverse --remove tcp:$port 2>/dev/null || true; rm -rf "$work"' EXIT
+fail() {
+    echo "check-plaintext: $*" >&2
+    exit 1
+}
+. "$here/spike/stage-2/encri-screen"
+since=$($adb shell date +%s.%N | tr -d '\r' | sed 's/\(\.[0-9][0-9][0-9]\).*/\1/')
+log() { $adb logcat -d -v epoch -T "$since" 2>/dev/null; }
+
+"$here/spike/stage-1/serve" $port "$marker" > "$work/served" 2>&1 &
+server=$!
+$adb reverse tcp:$port tcp:$port >/dev/null
+$adb shell am force-stop "$package"
+# The notification shade, left open, would cover encri's unlock.
+$adb shell cmd statusbar collapse 2>/dev/null || true
+$adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+# encri's unlock comes up where the vault is locked; the browser goes on once Gecko has its secret.
+tries=0
+until log | grep -q 'profile secret given'; do
+    tries=$((tries + 1))
+    [ $tries -le 30 ] || fail "$package did not get the profile's secret"
+    [ -z "$(centre Passphrase)" ] || unlock
+    sleep 1
+done
+# A URL of this run's own, so that no cache answers with an earlier run's page, and history would hold the marker.
+$adb shell am start -a android.intent.action.VIEW -d "http://127.0.0.1:$port/?run=$marker" "$package" >/dev/null
+reported=0
+for _ in $(seq 60); do
+    reported=$(grep -c '^report' "$work/served" || true)
+    [ "$reported" -ge 8 ] && break
+    sleep 1
+done
+# A store the page did not reach holds no marker, and the check would find nothing for want of anything written.
+[ "$reported" -ge 8 ] || fail "the page reported $reported of its 8 stores"
+$adb shell input keyevent KEYCODE_HOME
+sleep "${SETTLE:-60}"
+
+echo "== $serial, $package, marker $marker"
+# The spike's copy-data, for this package: a file that goes while it is copied is named by tar, and skipped.
+mkdir "$work/data" "$work/external"
+$adb shell -T "run-as $package sh -c 'tar -cf - .'" 2> "$work/errors" | tar -xf - -C "$work/data"
+[ ! -s "$work/errors" ] || sed 's/^/  copy: /' "$work/errors"
+$adb pull "/sdcard/Android/data/$package" "$work/external" >/dev/null 2>&1 || true
+status=0
+python3 -I - "$work" "$marker" <<'SEARCH' || status=$?
+import os, sys
+work, marker = sys.argv[1], sys.argv[2]
+needles = {"ascii": marker.encode(), "utf-16": marker.encode("utf-16-le")}
+found_any = False
+for top in ("data", "external"):
+    for path, _, names in os.walk(os.path.join(work, top)):
+        for name in names:
+            full = os.path.join(path, name)
+            if os.path.islink(full):
+                continue  # Gecko's profile lock, which points nowhere
+            with open(full, "rb") as f:
+                body = f.read()
+            found = [kind for kind, needle in needles.items() if needle in body]
+            if found:
+                found_any = True
+                print(f"  {'+'.join(found)}: {top}/{os.path.relpath(full, os.path.join(work, top))}")
+if not found_any:
+    print("  none")
+sys.exit(1 if found_any else 0)
+SEARCH
+
+# What the marker search cannot see, a page in a picture, and the Fenix databases left to seal: listed, not failed.
+echo "== images and Fenix's databases on disk"
+for d in no_backup/mozac_browser_thumbnails no_backup/mozac_browser_icons; do
+    echo "  $d: $(find "$work/data/$d" -type f ! -name 'journal*' 2>/dev/null | wc -l) files"
+done
+for db in recently_closed_tabs tab_collections tab_groups top_sites manifests mozac_downloads_database; do
+    [ ! -e "$work/data/databases/$db" ] || echo "  databases/$db: $(wc -c < "$work/data/databases/$db") bytes"
+done
+exit $status

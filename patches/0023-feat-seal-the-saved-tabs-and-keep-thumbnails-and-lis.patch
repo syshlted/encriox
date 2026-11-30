@@ -1,0 +1,605 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 04:18:43 +0000
+Subject: [PATCH] feat: seal the saved tabs, and keep thumbnails and lists in
+ memory
+
+Fenix's records of pages (encriox W17's decision 2, W32): the tabs saved
+for the next start, a collection's tabs and a closed tab's history are
+sealed with AES-256-GCM, through Android Components' new SealedStorage,
+under a key encriox derives from its vault's key, which a restore at
+start waits for; a file written in the clear before is read once, and
+sealed at its next write, and with no key held nothing is written. Every
+tab's thumbnail is kept in memory, as a private tab's was, the least
+recently used first out past 16 MB, and so is every site's icon. The
+downloads list is kept in memory, the downloads themselves being in the
+vault. Gecko keeps the
+service workers' registrations in memory alone, as a private window's,
+with dom.serviceWorkers.registrar.persist false, where
+serviceworker.txt held each site's scope in the clear.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ dom/serviceworkers/ServiceWorkerRegistrar.cpp |  23 +++-
+ .../components/browser/icons/BrowserIcons.kt  |  12 +-
+ .../storage/FileEngineSessionStateStorage.kt  |  13 +-
+ .../browser/session/storage/SealedStorage.kt  | 125 ++++++++++++++++++
+ .../storage/serialize/BrowserStateReader.kt   |   6 +-
+ .../storage/serialize/BrowserStateWriter.kt   |   6 +-
+ .../thumbnails/storage/ThumbnailStorage.kt    |  64 +++------
+ .../feature/downloads/db/DownloadsDatabase.kt |  10 +-
+ mobile/android/app/geckoview-prefs.js         |   5 +
+ .../mozilla/fenix/encri/EncriDatabaseKeys.kt  |  26 +++-
+ .../mozilla/fenix/encri/EncriProfileSecret.kt |   3 +
+ 11 files changed, 220 insertions(+), 73 deletions(-)
+ create mode 100644 mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/SealedStorage.kt
+
+diff --git a/dom/serviceworkers/ServiceWorkerRegistrar.cpp b/dom/serviceworkers/ServiceWorkerRegistrar.cpp
+index 23515f7cc4..4985d3a70b 100644
+--- a/dom/serviceworkers/ServiceWorkerRegistrar.cpp
++++ b/dom/serviceworkers/ServiceWorkerRegistrar.cpp
+@@ -11,6 +11,8 @@
+ #include "mozilla/ErrorNames.h"
+ #include "mozilla/ModuleUtils.h"
+ #include "mozilla/Services.h"
++#include "mozilla/Atomics.h"
++#include "mozilla/Preferences.h"
+ #include "mozilla/StaticPrefs_dom.h"
+ #include "mozilla/StaticPtr.h"
+ #include "mozilla/dom/CookieStoreSubscriptionService.h"
+@@ -43,6 +45,13 @@ using namespace mozilla::ipc;
+ 
+ namespace mozilla::dom {
+ 
++// encriox (its W17's decision 2): with dom.serviceWorkers.registrar.persist
++// false, the registrations, each a site's scope and script, are kept in memory
++// alone and go with the process, as a private window's are. Read once, on the
++// main thread, as the profile starts; read after on the IO and background
++// threads.
++static Atomic<bool> sInMemory(false);
++
+ namespace {
+ 
+ static const uint32_t gSupportedRegistrarVersions[] = {
+@@ -501,7 +510,14 @@ void ServiceWorkerRegistrar::LoadData() {
+   }
+ #endif
+ 
+-  nsresult rv = ReadData();
++  // Registrations kept in memory are never read from disk, and what an earlier
++  // start wrote there is deleted unread.
++  nsresult rv = NS_OK;
++  if (sInMemory) {
++    DeleteData();
++  } else {
++    rv = ReadData();
++  }
+ 
+   if (NS_WARN_IF(NS_FAILED(rv))) {
+     DeleteData();
+@@ -1258,7 +1274,7 @@ void ServiceWorkerRegistrar::MaybeScheduleSaveData() {
+   AssertIsOnBackgroundThread();
+   MOZ_ASSERT(!mShuttingDown);
+ 
+-  if (mShuttingDown || mSaveDataRunnableDispatched ||
++  if (sInMemory || mShuttingDown || mSaveDataRunnableDispatched ||
+       mDataGeneration <= mFileGeneration) {
+     return;
+   }
+@@ -1550,6 +1566,9 @@ nsresult ServiceWorkerRegistrar::WriteData(
+ void ServiceWorkerRegistrar::ProfileStarted() {
+   MOZ_ASSERT(NS_IsMainThread());
+ 
++  sInMemory =
++      !Preferences::GetBool("dom.serviceWorkers.registrar.persist", true);
++
+   MonitorAutoLock lock(mMonitor);
+   MOZ_DIAGNOSTIC_ASSERT(!mProfileDir);
+ 
+diff --git a/mobile/android/android-components/components/browser/icons/src/main/java/mozilla/components/browser/icons/BrowserIcons.kt b/mobile/android/android-components/components/browser/icons/src/main/java/mozilla/components/browser/icons/BrowserIcons.kt
+index a138fe48df..8f2ca13b75 100644
+--- a/mobile/android/android-components/components/browser/icons/src/main/java/mozilla/components/browser/icons/BrowserIcons.kt
++++ b/mobile/android/android-components/components/browser/icons/src/main/java/mozilla/components/browser/icons/BrowserIcons.kt
+@@ -41,18 +41,15 @@ import mozilla.components.browser.icons.generator.DefaultIconGenerator
+ import mozilla.components.browser.icons.generator.IconGenerator
+ import mozilla.components.browser.icons.loader.DataUriIconLoader
+ import mozilla.components.browser.icons.loader.DefaultMemoryInfoProvider
+-import mozilla.components.browser.icons.loader.DiskIconLoader
+ import mozilla.components.browser.icons.loader.HttpIconLoader
+ import mozilla.components.browser.icons.loader.IconLoader
+ import mozilla.components.browser.icons.loader.MemoryIconLoader
+ import mozilla.components.browser.icons.loader.MemoryInfoProvider
+ import mozilla.components.browser.icons.loader.NonBlockingHttpIconLoader
+ import mozilla.components.browser.icons.pipeline.IconResourceComparator
+-import mozilla.components.browser.icons.preparer.DiskIconPreparer
+ import mozilla.components.browser.icons.preparer.IconPreprarer
+ import mozilla.components.browser.icons.preparer.MemoryIconPreparer
+ import mozilla.components.browser.icons.preparer.MerinoManifestIconPreparer
+-import mozilla.components.browser.icons.processor.DiskIconProcessor
+ import mozilla.components.browser.icons.processor.IconProcessor
+ import mozilla.components.browser.icons.processor.MemoryIconProcessor
+ import mozilla.components.browser.icons.utils.IconDiskCache
+@@ -108,12 +105,10 @@ class BrowserIcons(
+         listOf(
+             MerinoManifestIconPreparer(manifestProvider = manifestProvider),
+             MemoryIconPreparer(sharedMemoryCache),
+-            DiskIconPreparer(sharedDiskCache),
+         ),
+     internal var loaders: List<IconLoader> =
+         listOf(
+             MemoryIconLoader(sharedMemoryCache),
+-            DiskIconLoader(sharedDiskCache),
+             HttpIconLoader(
+                 httpClient = httpClient,
+                 memoryInfoProvider = memoryInfoProvider,
+@@ -129,7 +124,6 @@ class BrowserIcons(
+     private val processors: List<IconProcessor> =
+         listOf(
+             MemoryIconProcessor(sharedMemoryCache),
+-            DiskIconProcessor(sharedDiskCache),
+         ),
+     jobDispatcher: CoroutineDispatcher =
+         Executors.newFixedThreadPool(
+@@ -143,6 +137,12 @@ class BrowserIcons(
+     private val maximumSize = context.pixelSizeFor(R.dimen.mozac_browser_icons_maximum_size)
+     private val minimumSize = context.pixelSizeFor(R.dimen.mozac_browser_icons_minimum_size)
+     private val scope = CoroutineScope(jobDispatcher)
++
++    // encriox (its W17's decision 2): a site's icon is kept in memory, never on disk, where it said which sites were
++    // visited; what an earlier build cached there is cleared.
++    init {
++        scope.launch { sharedDiskCache.clear(context) }
++    }
+     private val backgroundHttpIconLoader =
+         NonBlockingHttpIconLoader(
+             httpClient = httpClient,
+diff --git a/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/FileEngineSessionStateStorage.kt b/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/FileEngineSessionStateStorage.kt
+index 6412161b0d..eacbe7e70a 100644
+--- a/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/FileEngineSessionStateStorage.kt
++++ b/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/FileEngineSessionStateStorage.kt
+@@ -13,8 +13,7 @@ import mozilla.components.concept.engine.Engine
+ import mozilla.components.concept.engine.EngineSessionState
+ import mozilla.components.concept.engine.EngineSessionStateStorage
+ import mozilla.components.support.ktx.java.io.truncateDirectory
+-import mozilla.components.support.ktx.util.readAndDeserialize
+-import mozilla.components.support.ktx.util.streamJSON
++import org.json.JSONException
+ import org.json.JSONObject
+ 
+ /**
+@@ -34,7 +33,7 @@ class FileEngineSessionStateStorage(
+ 
+     override suspend fun write(uuid: String, state: EngineSessionState): Boolean =
+         withContext(Dispatchers.IO) {
+-            getStateFile(uuid).streamJSON {
++            SealedStorage.writeJSON(getStateFile(uuid)) {
+                 state.writeTo(this)
+             }
+         }
+@@ -42,8 +41,12 @@ class FileEngineSessionStateStorage(
+     override suspend fun read(uuid: String): EngineSessionState? =
+         withContext(Dispatchers.IO) {
+             val jsonObject =
+-                getStateFile(uuid).readAndDeserialize { json ->
+-                    JSONObject(json)
++                SealedStorage.read(getStateFile(uuid))?.let { bytes ->
++                    try {
++                        JSONObject(String(bytes))
++                    } catch (_: JSONException) {
++                        null
++                    }
+                 }
+             jsonObject?.let { engine.createSessionState(it) }
+         }
+diff --git a/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/SealedStorage.kt b/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/SealedStorage.kt
+new file mode 100644
+index 0000000000..91c0d2fde2
+--- /dev/null
++++ b/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/SealedStorage.kt
+@@ -0,0 +1,125 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++package mozilla.components.browser.session.storage
++
++import android.util.AtomicFile
++import android.util.JsonReader
++import android.util.JsonWriter
++import java.io.ByteArrayOutputStream
++import java.io.IOException
++import java.security.GeneralSecurityException
++import java.security.SecureRandom
++import javax.crypto.Cipher
++import javax.crypto.spec.GCMParameterSpec
++import javax.crypto.spec.SecretKeySpec
++import mozilla.components.support.base.log.logger.Logger
++import mozilla.components.support.ktx.util.streamJSON
++
++/**
++ * encriox (its W17's decision 2): what this component writes of the browser's tabs, each tab's address, title and
++ * history among them, sealed on disk with AES-256-GCM under a key the app gives in [keys], never in the clear: the
++ * tabs saved for the next start, a collection's tabs and a closed tab's history. With no [keys], everything is written
++ * as Firefox writes it. A file written in the clear before is read as it is, once, and sealed at its next write.
++ */
++object SealedStorage {
++    /**
++     * The key to seal with, 32 bytes, a copy the caller wipes: waited for if `wait`, as a read at startup must, or null
++     * at once if there is none now, and then nothing is written. Never asked to wait on the main thread.
++     */
++    @Volatile var keys: ((wait: Boolean) -> ByteArray?)? = null
++
++    private const val NONCE_BYTES = 12
++    private const val TAG_BITS = 128
++    private val magic = "encriox sealed 1\n".toByteArray()
++    private val random = SecureRandom()
++    private val logger = Logger("SealedStorage")
++
++    /** Writes what [block] writes to [file] as JSON, sealed if [keys] is set: false if it was not written. */
++    internal fun writeJSON(file: AtomicFile, block: JsonWriter.() -> Unit): Boolean {
++        val keys = keys ?: return file.streamJSON(block)
++        val key = keys(false)
++        if (key == null) {
++            logger.info("Not written, with no key to seal it: ${file.baseFile.name}")
++            return false
++        }
++        val sealed =
++            try {
++                val plain = ByteArrayOutputStream()
++                JsonWriter(plain.writer()).apply {
++                    block(this)
++                    flush()
++                }
++                seal(key, plain.toByteArray())
++            } catch (_: IOException) {
++                return false
++            } finally {
++                key.fill(0)
++            }
++        val out =
++            try {
++                file.startWrite()
++            } catch (_: IOException) {
++                return false
++            }
++        return try {
++            out.write(sealed)
++            file.finishWrite(out)
++            true
++        } catch (_: IOException) {
++            file.failWrite(out)
++            false
++        }
++    }
++
++    /** What [file] holds, opened if it is sealed: null if it is not there, or does not open under the key. */
++    internal fun read(file: AtomicFile): ByteArray? {
++        val stored =
++            try {
++                file.readFully()
++            } catch (_: IOException) {
++                return null
++            }
++        if (stored.size < magic.size || !stored.copyOfRange(0, magic.size).contentEquals(magic)) return stored
++        val key = keys?.invoke(true) ?: return null
++        return try {
++            open(key, stored)
++        } catch (_: GeneralSecurityException) {
++            logger.warn("Does not open under the key: ${file.baseFile.name}")
++            null
++        } finally {
++            key.fill(0)
++        }
++    }
++
++    /** Reads [file] as JSON with [block], opened if it is sealed: null if it is not there or does not open. */
++    internal fun <R> readJSON(file: AtomicFile, block: JsonReader.() -> R): R? {
++        val bytes = read(file) ?: return null
++        return try {
++            block(JsonReader(bytes.inputStream().bufferedReader()))
++        } catch (_: IOException) {
++            null
++        }
++    }
++
++    private fun seal(key: ByteArray, plain: ByteArray): ByteArray {
++        val nonce = ByteArray(NONCE_BYTES).also { random.nextBytes(it) }
++        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
++        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
++        // The header is authenticated too, so that a file cut to another format does not open.
++        cipher.updateAAD(magic)
++        return magic + nonce + cipher.doFinal(plain)
++    }
++
++    private fun open(key: ByteArray, stored: ByteArray): ByteArray {
++        if (stored.size < magic.size + NONCE_BYTES + TAG_BITS / Byte.SIZE_BITS) {
++            throw GeneralSecurityException("cut short")
++        }
++        val nonce = stored.copyOfRange(magic.size, magic.size + NONCE_BYTES)
++        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
++        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
++        cipher.updateAAD(magic)
++        return cipher.doFinal(stored, magic.size + NONCE_BYTES, stored.size - magic.size - NONCE_BYTES)
++    }
++}
+diff --git a/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/serialize/BrowserStateReader.kt b/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/serialize/BrowserStateReader.kt
+index 2f1f9f0e01..f035930a57 100644
+--- a/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/serialize/BrowserStateReader.kt
++++ b/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/serialize/BrowserStateReader.kt
+@@ -22,7 +22,7 @@ import mozilla.components.concept.storage.HistoryMetadataKey
+ import mozilla.components.support.ktx.android.util.nextBooleanOrNull
+ import mozilla.components.support.ktx.android.util.nextIntOrNull
+ import mozilla.components.support.ktx.android.util.nextStringOrNull
+-import mozilla.components.support.ktx.util.readJSON
++import mozilla.components.browser.session.storage.SealedStorage
+ 
+ /**
+  * Reads a [RecoverableBrowserState] (partial, serialized [BrowserState]) or a single [RecoverableTab] (partial,
+@@ -41,7 +41,7 @@ class BrowserStateReader {
+         file: AtomicFile,
+         predicate: (RecoverableTab) -> Boolean = { true },
+     ): RecoverableBrowserState? {
+-        return file.readJSON {
++        return SealedStorage.readJSON(file) {
+             browsingSession(
+                 engine,
+                 restoreSessionId = true,
+@@ -66,7 +66,7 @@ class BrowserStateReader {
+         restoreSessionId: Boolean = true,
+         restoreParentId: Boolean = true,
+     ): RecoverableTab? {
+-        return file.readJSON { tab(engine, restoreSessionId, restoreParentId) }
++        return SealedStorage.readJSON(file) { tab(engine, restoreSessionId, restoreParentId) }
+     }
+ }
+ 
+diff --git a/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/serialize/BrowserStateWriter.kt b/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/serialize/BrowserStateWriter.kt
+index 000874d33a..94c3e6471c 100644
+--- a/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/serialize/BrowserStateWriter.kt
++++ b/mobile/android/android-components/components/browser/session-storage/src/main/java/mozilla/components/browser/session/storage/serialize/BrowserStateWriter.kt
+@@ -10,7 +10,7 @@ import mozilla.components.browser.state.state.BrowserState
+ import mozilla.components.browser.state.state.SessionState
+ import mozilla.components.browser.state.state.TabSessionState
+ import mozilla.components.concept.engine.EngineSessionState
+-import mozilla.components.support.ktx.util.streamJSON
++import mozilla.components.browser.session.storage.SealedStorage
+ 
+ /** Writes a [BrowserState] or a single [TabSessionState] to disk to be restored later using [BrowserStateReader]. */
+ class BrowserStateWriter {
+@@ -18,13 +18,13 @@ class BrowserStateWriter {
+     fun write(
+         state: BrowserState,
+         file: AtomicFile,
+-    ): Boolean = file.streamJSON { state(state) }
++    ): Boolean = SealedStorage.writeJSON(file) { state(state) }
+ 
+     /** Writes a single [TabSessionState] to [file] in JSON format. */
+     fun writeTab(
+         tab: TabSessionState,
+         file: AtomicFile,
+-    ): Boolean = file.streamJSON { tab(tab) }
++    ): Boolean = SealedStorage.writeJSON(file) { tab(tab) }
+ }
+ 
+ /** Writes [BrowserState] to [JsonWriter]. */
+diff --git a/mobile/android/android-components/components/browser/thumbnails/src/main/java/mozilla/components/browser/thumbnails/storage/ThumbnailStorage.kt b/mobile/android/android-components/components/browser/thumbnails/src/main/java/mozilla/components/browser/thumbnails/storage/ThumbnailStorage.kt
+index 40e8068c05..d1d0aaf626 100644
+--- a/mobile/android/android-components/components/browser/thumbnails/src/main/java/mozilla/components/browser/thumbnails/storage/ThumbnailStorage.kt
++++ b/mobile/android/android-components/components/browser/thumbnails/src/main/java/mozilla/components/browser/thumbnails/storage/ThumbnailStorage.kt
+@@ -37,19 +37,18 @@ internal val sharedDiskCache = ThumbnailDiskCache()
+ // Only cleared now, of what a build that wrote private thumbnails to disk left there.
+ internal val privateDiskCache = ThumbnailDiskCache(isPrivate = true)
+ 
+-// encriox writes nothing of a private tab to disk, where a full-screen JPEG of it stayed until the next start
+-// (encriox W4): its thumbnail is kept here, compressed as the disk cache keeps it, and goes with the process.
+-private const val PRIVATE_THUMBNAILS_BYTES = 16 * 1024 * 1024
+-private const val PRIVATE_THUMBNAIL_QUALITY = 90
+-
+-private fun where(isPrivate: Boolean) = if (isPrivate) "memory" else "disk"
+-
+-internal val privateMemoryCache =
+-    object : LruCache<String, ByteArray>(PRIVATE_THUMBNAILS_BYTES) {
++// encriox writes no tab's thumbnail to disk, where a full-screen JPEG of each page stayed, a private tab's until the
++// next start (encriox W4, W17's decision 2): each is kept here, compressed as the disk cache keeps it, and goes with
++// the process, the least recently used first once they pass the limit. The disk caches are only cleared now.
++private const val THUMBNAILS_BYTES = 16 * 1024 * 1024
++private const val THUMBNAIL_QUALITY = 90
++
++internal val memoryCache =
++    object : LruCache<String, ByteArray>(THUMBNAILS_BYTES) {
+         override fun sizeOf(key: String, value: ByteArray) = value.size
+     }
+ 
+-/** Thumbnail storage layer, which saves and loads a thumbnail: in the disk cache, or in memory if private. */
++/** Thumbnail storage layer, which saves and loads a thumbnail, in memory. */
+ class ThumbnailStorage(
+     private val context: Context,
+     jobDispatcher: CoroutineDispatcher =
+@@ -65,6 +64,7 @@ class ThumbnailStorage(
+     private val scope = CoroutineScope(jobDispatcher)
+ 
+     init {
++        sharedDiskCache.clear(context)
+         privateDiskCache.clear(context)
+     }
+ 
+@@ -73,20 +73,14 @@ class ThumbnailStorage(
+         logger.debug("Cleared all thumbnails from disk")
+         sharedDiskCache.clear(context)
+         privateDiskCache.clear(context)
+-        privateMemoryCache.evictAll()
++        memoryCache.evictAll()
+     }
+ 
+-    /**
+-     * Deletes the given thumbnail [Bitmap] from the disk cache, or from memory for a private tab, with the provided
+-     * session ID or url as its key.
+-     */
++    /** Deletes the given thumbnail [Bitmap] from memory, with the provided session ID or url as its key. */
++    @Suppress("UNUSED_PARAMETER") // encriox: private or not, a thumbnail is in memory.
+     fun deleteThumbnail(sessionIdOrUrl: String, isPrivate: Boolean): Job = scope.launch {
+-        logger.debug("Removed thumbnail from ${where(isPrivate)} (sessionIdOrUrl = $sessionIdOrUrl)")
+-        if (isPrivate) {
+-            privateMemoryCache.remove(sessionIdOrUrl)
+-        } else {
+-            sharedDiskCache.removeThumbnailData(context, sessionIdOrUrl)
+-        }
++        logger.debug("Removed thumbnail from memory (sessionIdOrUrl = $sessionIdOrUrl)")
++        memoryCache.remove(sessionIdOrUrl)
+     }
+ 
+     /** Asynchronously loads a thumbnail [Bitmap] for the given [ImageLoadRequest]. */
+@@ -94,7 +88,7 @@ class ThumbnailStorage(
+         loadThumbnailInternal(request).also { loadedThumbnail ->
+             if (loadedThumbnail != null) {
+                 logger.debug(
+-                    "Loaded thumbnail from ${where(request.isPrivate)} (id = ${request.id}, " +
++                    "Loaded thumbnail from memory (id = ${request.id}, " +
+                         "generationId = ${loadedThumbnail.generationId})"
+                 )
+             } else {
+@@ -113,12 +107,7 @@ class ThumbnailStorage(
+                 maxScaleFactor = MAXIMUM_SCALE_FACTOR,
+             )
+ 
+-        val data =
+-            if (request.isPrivate) {
+-                privateMemoryCache.get(request.id)
+-            } else {
+-                sharedDiskCache.getThumbnailData(context, request)
+-            }
++        val data = memoryCache.get(request.id)
+ 
+         if (data != null) {
+             return decoders.decode(data, desiredSize)
+@@ -127,20 +116,11 @@ class ThumbnailStorage(
+         return null
+     }
+ 
+-    /**
+-     * Stores the given thumbnail [Bitmap] into the disk cache, or in memory for a private tab, with the provided
+-     * [ImageLoadRequest] as its key.
+-     */
++    /** Stores the given thumbnail [Bitmap] in memory, with the provided [ImageLoadRequest] as its key. */
+     fun saveThumbnail(request: ImageSaveRequest, bitmap: Bitmap): Job = scope.launch {
+-        logger.debug(
+-            "Saved thumbnail to ${where(request.isPrivate)} (id = $request, generationId = ${bitmap.generationId})",
+-        )
+-        if (request.isPrivate) {
+-            val jpeg = ByteArrayOutputStream()
+-            bitmap.compress(Bitmap.CompressFormat.JPEG, PRIVATE_THUMBNAIL_QUALITY, jpeg)
+-            privateMemoryCache.put(request.id, jpeg.toByteArray())
+-        } else {
+-            sharedDiskCache.putThumbnailBitmap(context, request, bitmap)
+-        }
++        logger.debug("Saved thumbnail to memory (id = $request, generationId = ${bitmap.generationId})")
++        val jpeg = ByteArrayOutputStream()
++        bitmap.compress(Bitmap.CompressFormat.JPEG, THUMBNAIL_QUALITY, jpeg)
++        memoryCache.put(request.id, jpeg.toByteArray())
+     }
+ }
+diff --git a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/db/DownloadsDatabase.kt b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/db/DownloadsDatabase.kt
+index ffa9047cf9..eee6e474ad 100644
+--- a/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/db/DownloadsDatabase.kt
++++ b/mobile/android/android-components/components/feature/downloads/src/main/java/mozilla/components/feature/downloads/db/DownloadsDatabase.kt
+@@ -30,11 +30,11 @@ internal abstract class DownloadsDatabase : RoomDatabase() {
+                 return it
+             }
+ 
+-            return Room.databaseBuilder(
+-                    context,
+-                    DownloadsDatabase::class.java,
+-                    "mozac_downloads_database",
+-                )
++            // encriox (W17's decision 2): the list of downloads, each a page's address and a file's name, is kept in
++            // memory, and goes with the process; the files themselves are in the vault. What an earlier build kept on
++            // disk is deleted.
++            context.deleteDatabase("mozac_downloads_database")
++            return Room.inMemoryDatabaseBuilder(context, DownloadsDatabase::class.java)
+                 .addMigrations(
+                     Migrations.migration_1_2,
+                     Migrations.migration_2_3,
+diff --git a/mobile/android/app/geckoview-prefs.js b/mobile/android/app/geckoview-prefs.js
+index 005ec1af06..f50201e452 100644
+--- a/mobile/android/app/geckoview-prefs.js
++++ b/mobile/android/app/geckoview-prefs.js
+@@ -409,3 +409,8 @@ pref("browser.region.update.enabled", false);
+ pref("browser.region.network.url", "");
+ pref("extensions.systemAddon.update.enabled", false);
+ pref("browser.ipProtection.enabled", false);
++
++// Gecko's list of service workers kept in memory in encriox, never on disk,
++// where serviceworker.txt held each site's scope in the clear (encriox W17's
++// decision 2).
++pref("dom.serviceWorkers.registrar.persist", false);
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
+index 007a5e2245..7970536be5 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
+@@ -8,6 +8,7 @@ import android.os.SystemClock
+ import android.util.Log
+ import javax.crypto.Mac
+ import javax.crypto.spec.SecretKeySpec
++import kotlinx.coroutines.runBlocking
+ 
+ /**
+  * The keys application-services' databases are sealed with (encriox, stage 3; `docs/sealed-history.md`):
+@@ -29,16 +30,27 @@ object EncriDatabaseKeys {
+     /** autofill.sqlite's: the cards and the addresses. */
+     suspend fun autofill(): ByteArray = derive("autofill")
+ 
++    /**
++     * The tabs' (W17's decision 2), for Android Components' SealedStorage: the tabs saved for the next start, a
++     * collection's tabs and a closed tab's history. Waited for if [wait], as the tabs' restore at startup does, off the
++     * main thread; otherwise null while the vault's key is not held, and nothing is written.
++     */
++    fun tabs(wait: Boolean): ByteArray? =
++        if (wait) runBlocking { derive("tabs") } else EncriKey.current?.let { hmac(it, "tabs") }
++
+     private suspend fun derive(database: String): ByteArray {
+         val asked = SystemClock.elapsedRealtime()
+-        val key =
+-            EncriKey.withKey { vaultKey ->
+-                Mac.getInstance(HMAC).run {
+-                    init(SecretKeySpec(vaultKey, HMAC))
+-                    doFinal("encriox $database database".toByteArray())
+-                }
+-            }
++        val key = EncriKey.withKey { vaultKey -> hmac(vaultKey, database) }
+         Log.i(TAG, "database key given: $database after ${SystemClock.elapsedRealtime() - asked}ms")
+         return key
+     }
++
++    private fun hmac(
++        vaultKey: ByteArray,
++        label: String,
++    ): ByteArray =
++        Mac.getInstance(HMAC).run {
++            init(SecretKeySpec(vaultKey, HMAC))
++            doFinal("encriox $label database".toByteArray())
++        }
+ }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+index 32971e7dd5..e8b6cbf7eb 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
+@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.runBlocking
+ import kotlinx.coroutines.withTimeoutOrNull
++import mozilla.components.browser.session.storage.SealedStorage
+ import org.mozilla.geckoview.GeckoRuntime
+ 
+ /**
+@@ -43,6 +44,8 @@ class EncriProfileSecret(
+         renewIfAsked(this.context)
+         // Before any activity is made: encri's screens are started from one of them.
+         EncriUnlock.install(this.context)
++        // Before the tabs are restored, which the engine this runtime is made for comes before (W17's decision 2).
++        SealedStorage.keys = EncriDatabaseKeys::tabs
+     }
+ 
+     override fun onProfileSecret(): ByteArray? {
+-- 
+2.47.3
+
