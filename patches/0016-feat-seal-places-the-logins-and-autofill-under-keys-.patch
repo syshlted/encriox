@@ -536,7 +536,7 @@ index 0000000000..6525417daa
 +    }
 +}
 diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
-index 58490bf3b7..277e9b44fd 100644
+index 36076cc4e6..d9427e5d52 100644
 --- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
 +++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
 @@ -37,6 +37,7 @@ object EncriUnlock {
@@ -565,7 +565,7 @@ index 58490bf3b7..277e9b44fd 100644
      /** What [EncriUnlockActivity] found once encri's screens were done. */
      @Synchronized
      internal fun answer(open: Boolean) {
-@@ -110,15 +122,21 @@ object EncriUnlock {
+@@ -111,15 +123,21 @@ object EncriUnlock {
          }
  
          override fun onActivityResumed(activity: Activity) {

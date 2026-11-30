@@ -5,10 +5,16 @@
 # Sourced by the stage 2 checks that type a test vault's passphrase into encri's own screen, check-unlock and
 # check-frozen. They give it $adb, $serial, $passphrases, the file of `<serial>=<passphrase>` lines, and fail.
 
-# The centre of the first node of encri's screen whose text is $1, from a dump of the screen.
+# The centre of the first node of encri's screen whose text is $1, from a dump of the screen. uiautomator's dump fails
+# now and then, "null root node", and is tried three times; one that never succeeds finds nothing: the last dump's file
+# is removed first, or a field no longer on the screen would be found in it, and typed into.
 centre() {
-    $adb shell uiautomator dump /sdcard/encriox-ui.xml >/dev/null
-    $adb exec-out cat /sdcard/encriox-ui.xml | python3 -I -c '
+    $adb shell rm -f /sdcard/encriox-ui.xml
+    for _ in 1 2 3; do
+        $adb shell uiautomator dump /sdcard/encriox-ui.xml 2>&1 | grep -q 'dumped to' && break
+        sleep 1
+    done
+    $adb exec-out cat /sdcard/encriox-ui.xml 2>/dev/null | python3 -I -c '
 import re, sys
 want = sys.argv[1]
 for node in re.findall(r"<node [^>]*>", sys.stdin.read()):

@@ -24,7 +24,9 @@ that Android never freezes it while it holds the keys, with a
 notification whose Lock button locks the vault; it closes after five
 minutes in the background, and at once if it holds the keys in the
 background without the service, as a process started with no window
-would (W27, W31).
+would (W27, W31). The service is stopped before the process ends, or
+Android 9 takes it for crashed and starts it again, and the browser
+with it, in the background (W32).
 
 The stage 1 spike's patches 0010 and 0016, the stage 2 spike's 0006,
 0010 and 0012, and stage 3's 0019 and 0020, as one, without the gate,
@@ -33,14 +35,14 @@ which stays in the spikes.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../fenix/app/src/main/AndroidManifest.xml    |  17 ++
- .../java/org/mozilla/fenix/encri/EncriHold.kt | 206 ++++++++++++++++++
+ .../java/org/mozilla/fenix/encri/EncriHold.kt | 215 ++++++++++++++++++
  .../java/org/mozilla/fenix/encri/EncriKey.kt  | 180 +++++++++++++++
- .../mozilla/fenix/encri/EncriProfileSecret.kt | 175 +++++++++++++++
- .../org/mozilla/fenix/encri/EncriUnlock.kt    | 141 ++++++++++++
- .../fenix/encri/EncriUnlockActivity.kt        |  62 ++++++
+ .../mozilla/fenix/encri/EncriProfileSecret.kt | 178 +++++++++++++++
+ .../org/mozilla/fenix/encri/EncriUnlock.kt    | 142 ++++++++++++
+ .../fenix/encri/EncriUnlockActivity.kt        |  62 +++++
  .../org/mozilla/fenix/encri/EncriVault.kt     |  82 +++++++
  .../org/mozilla/fenix/gecko/GeckoProvider.kt  |   7 +
- 8 files changed, 870 insertions(+)
+ 8 files changed, 883 insertions(+)
  create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
  create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKey.kt
  create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
@@ -78,10 +80,10 @@ index e41386e1dd..077e5f32eb 100644
              android:exported="false"
 diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
 new file mode 100644
-index 0000000000..0ea1cf4b85
+index 0000000000..ffceafd469
 --- /dev/null
 +++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,215 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -198,6 +200,15 @@ index 0000000000..0ea1cf4b85
 +            Log.i(TAG, "hold: in the background, closes in ${BACKGROUND_MILLIS}ms")
 +            main.postDelayed(closeInBackground, BACKGROUND_MILLIS)
 +        }
++    }
++
++    /**
++     * Stops [EncriHoldService], before the process ends: Android takes a process that ends with it started for one
++     * that crashed, and Android 9 starts it again, and the browser with it, in the background, for all its
++     * START_NOT_STICKY. From any thread.
++     */
++    fun release() {
++        if (::context.isInitialized) context.stopService(Intent(context, EncriHoldService::class.java))
 +    }
 +
 +    private fun serve() {
@@ -476,10 +487,10 @@ index 0000000000..29c8a4477b
 +}
 diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
 new file mode 100644
-index 0000000000..fa6c75706e
+index 0000000000..52611d72c8
 --- /dev/null
 +++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,178 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -632,6 +643,8 @@ index 0000000000..fa6c75706e
 +            closing = true
 +            val asked = SystemClock.elapsedRealtime()
 +            Log.i(TAG, "browser closes: $why")
++            // Gecko's shutdown may end the process before [end] runs.
++            EncriHold.release()
 +            EncriUnlock.finishAll()
 +            // Android Components' engine throws at a shutdown it did not ask for, to hear of it as a crash.
 +            runtime.delegate = GeckoRuntime.Delegate {
@@ -650,6 +663,7 @@ index 0000000000..fa6c75706e
 +        }
 +
 +        private fun end(): Nothing {
++            EncriHold.release()
 +            Process.killProcess(Process.myPid())
 +            exitProcess(0)
 +        }
@@ -657,10 +671,10 @@ index 0000000000..fa6c75706e
 +}
 diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
 new file mode 100644
-index 0000000000..58490bf3b7
+index 0000000000..36076cc4e6
 --- /dev/null
 +++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlock.kt
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,142 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -741,6 +755,7 @@ index 0000000000..58490bf3b7
 +        val finished = CountDownLatch(1)
 +        main.post {
 +            finishAll()
++            EncriHold.release()
 +            finished.countDown()
 +        }
 +        finished.await(FINISH_MILLIS, TimeUnit.MILLISECONDS)
