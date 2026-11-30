@@ -1,0 +1,128 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Which servers a session of encriox reaches (W17's decision 3; ROADMAP.md, item 6): every host Gecko resolves, and
+# every address the app's sockets reach, while encriox starts, opens the vault, shows its home screen, then loads a
+# page and stays on it. A host that is neither the page's nor one of those decision 3 keeps fails it.
+#
+#   scripts/check-servers <adb serial> [package]
+#
+# For a debuggable build, com.systemhalted.encriox.debug by default, which reads Gecko's log modules from
+# /data/local/tmp/<package>-geckoview-config.yaml: the check writes one that logs Gecko's resolver alone, and puts back
+# whatever was there after. Fenix's own requests go through GeckoView, and so through that resolver; a request around
+# it shows only as an address of the app's sockets, which the check lists from /proc/net by the app's uid, as Android 9
+# lets the shell read it. Where encri asks, it types the test vault's passphrase on file, as the spikes' checks do
+# (PASSPHRASES, ~/.config/encri-images/test-vaults by default). PAGE is the page, https://example.org/ by default;
+# HOME_WAIT and PAGE_WAIT the seconds on each, 60 and 90 by default. It captures nothing of the screen but encri's
+# own, to find its passphrase field, and keeps nothing of the phone's log but the resolver's lines.
+set -eu
+export LC_ALL=C
+here=$(cd "$(dirname "$0")" && pwd)
+serial=${1:?usage: check-servers <adb serial> [package]}
+package=${2:-com.systemhalted.encriox.debug}
+adb="${ADB:-$HOME/Android/Sdk/platform-tools/adb} -s $serial"
+passphrases=${PASSPHRASES:-$HOME/.config/encri-images/test-vaults}
+page=${PAGE:-https://example.org/}
+config=/data/local/tmp/$package-geckoview-config.yaml
+work=$(mktemp -d)
+poller=
+had=$($adb shell "[ -e $config ] && echo yes" | tr -d '\r')
+[ "$had" != yes ] || $adb pull "$config" "$work/config.before" >/dev/null
+restore() {
+    [ -z "$poller" ] || kill "$poller" 2>/dev/null || true
+    if [ "$had" = yes ]; then $adb push "$work/config.before" "$config" >/dev/null; else $adb shell rm -f "$config"; fi
+    rm -rf "$work"
+}
+trap restore EXIT
+fail() {
+    echo "check-servers: $*" >&2
+    exit 1
+}
+. "$here/spike/stage-2/encri-screen"
+
+# A phone with no network measures nothing: Gecko is told so, and Fenix's own fetches wait for one.
+$adb shell dumpsys connectivity | grep -q 'Active default network: none' && fail "$serial has no network"
+uid=$($adb shell dumpsys package "$package" | sed -n 's/.*userId=\([0-9]*\).*/\1/p' | head -n 1)
+[ -n "$uid" ] || fail "$package is not installed on $serial"
+printf 'env:\n  MOZ_LOG: nsHostResolver:4\n' > "$work/config"
+$adb push "$work/config" "$config" >/dev/null
+$adb shell am force-stop "$package"
+since=$($adb shell date +%s.%N | tr -d '\r' | sed 's/\(\.[0-9][0-9][0-9]\).*/\1/')
+log() { $adb logcat -d -v epoch -T "$since" 2>/dev/null; }
+
+# The app's sockets, every two seconds, as /proc/net lists them; read once the session is over.
+(while :; do $adb shell cat /proc/net/tcp /proc/net/tcp6 /proc/net/udp /proc/net/udp6 2>/dev/null; sleep 2; done) \
+    > "$work/sockets" &
+poller=$!
+
+# The notification shade, left open, would cover encri's unlock.
+$adb shell cmd statusbar collapse 2>/dev/null || true
+$adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+# encri's unlock comes up where the vault is locked; the browser goes on once Gecko has its secret.
+tries=0
+until log | grep -q 'profile secret given'; do
+    tries=$((tries + 1))
+    [ $tries -le 30 ] || fail "$package did not get the profile's secret"
+    [ -z "$(centre Passphrase)" ] || unlock
+    sleep 1
+done
+sleep "${HOME_WAIT:-60}"
+$adb shell am start -a android.intent.action.VIEW -d "$page" "$package" >/dev/null
+sleep "${PAGE_WAIT:-90}"
+$adb shell am force-stop "$package"
+kill "$poller" 2>/dev/null || true
+poller=
+
+log | sed -n 's/.*nsHostResolver.*Resolving host \[\([^]]*\)\].*/\1/p' | sort -u > "$work/hosts"
+[ -s "$work/hosts" ] || fail "Gecko logged no host: is $package debuggable, and did it read $config?"
+python3 -I - "$work/hosts" "$work/sockets" "$uid" "$page" <<'EOF'
+import ipaddress, re, sys
+from urllib.parse import urlsplit
+
+hosts, sockets, uid, page = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+# What decision 3 keeps (W17), as patterns of host names, beside the page's own host.
+KEPT = [
+    # Remote Settings' lists: certificate revocation (CRLite), blocked add-ons and the search engines among them, the
+    # attachments they carry, and the certificate chain their signatures are checked against.
+    ("Remote Settings", r"firefox\.settings\.services\.mozilla\.com"),
+    ("Remote Settings", r"firefox-settings-attachments\.cdn\.mozilla\.net"),
+    ("Remote Settings", r"content-signature-2\.cdn\.mozilla\.net"),
+    # Safe Browsing: Google's lists, and Mozilla's for tracking protection, through the same protocol.
+    ("Safe Browsing", r"safebrowsing\.googleapis\.com"),
+    ("Safe Browsing", r"shavar\.services\.mozilla\.com"),
+    # A certificate's revocation, asked of its authority's OCSP responder.
+    ("revocation", r"ocsp\..*|.*\.o\.lencr\.org"),
+]
+pagehost = urlsplit(page).hostname
+failed = False
+for host in open(hosts).read().split():
+    why = "the page" if host == pagehost else next((w for w, p in KEPT if re.fullmatch(p, host)), None)
+    failed |= why is None
+    print(f"{'kept' if why else 'NOT KEPT':8} {host}" + (f"  ({why})" if why else ""))
+
+
+def address(hexed):
+    ip, port = hexed.split(":")
+    raw = bytes.fromhex(ip)
+    if len(raw) == 16:
+        # /proc/net keeps each 32-bit word of an IPv6 address in the host's order, little-endian on the phones.
+        raw = b"".join(raw[i : i + 4][::-1] for i in range(0, 16, 4))
+        ip = ipaddress.IPv6Address(raw)
+        ip = ip.ipv4_mapped or ip
+    else:
+        ip = ipaddress.IPv4Address(raw[::-1])
+    return ip, int(port, 16)
+
+
+reached = set()
+for line in open(sockets):
+    fields = line.split()
+    if len(fields) > 7 and fields[7] == uid and ":" in fields[2]:
+        ip, port = address(fields[2])
+        if port and not ip.is_loopback and not ip.is_unspecified:
+            reached.add(f"{ip}:{port}")
+print(f"sockets: {len(reached)} addresses reached: {' '.join(sorted(reached)) or 'none'}")
+sys.exit(1 if failed else 0)
+EOF

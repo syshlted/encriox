@@ -1,0 +1,329 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 04:18:24 +0000
+Subject: [PATCH] feat: turn Mozilla's services off, but its safety lists
+
+encriox keeps Remote Settings' lists and Safe Browsing, and nothing else
+of Mozilla's services (encriox W17's decision 3, W32). Glean uploads
+nothing, its pings dropped as undeliverable whatever its setting says,
+and starts with upload off. Nimbus has no server, and applies no
+experiment bundled with the app. No crash is offered for reporting, and
+none reaches Socorro. Adjust is gone, whose start would end the release
+type, which has no token. Sponsored shortcuts, Mozilla's stories and
+their sponsored stories, and Firefox Suggest's sponsored suggestions are
+off by default, as search suggestions are. In Gecko, the connectivity
+service's checks of firefox-portal-detection.com, the region asked of
+Mozilla's location service, system add-ons' updates and IP protection
+are off.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mobile/android/app/geckoview-prefs.js         | 12 ++++++
+ .../org/mozilla/fenix/components/Analytics.kt | 38 +++----------------
+ .../mozilla/fenix/components/GleanHelper.kt   | 20 +++++++---
+ .../mozilla/fenix/experiments/NimbusSetup.kt  | 16 ++------
+ .../java/org/mozilla/fenix/utils/Settings.kt  | 18 +++++----
+ 5 files changed, 47 insertions(+), 57 deletions(-)
+
+diff --git a/mobile/android/app/geckoview-prefs.js b/mobile/android/app/geckoview-prefs.js
+index cdd091a03a..005ec1af06 100644
+--- a/mobile/android/app/geckoview-prefs.js
++++ b/mobile/android/app/geckoview-prefs.js
+@@ -397,3 +397,15 @@ pref("browser.cache.disk.encryption.enabled", true);
+ pref("dom.quotaManager.encryption.enabled", true);
+ pref("browser.privatebrowsing.forceMediaMemoryCache", true);
+ pref("signon.privateBrowsingCapture.enabled", false);
++
++// Mozilla's services off in encriox, but Remote Settings' lists and Safe
++// Browsing (encriox W17's decision 3): the connectivity service's checks, which
++// reach Mozilla's firefox-portal-detection.com at each change of network; the
++// region, asked of Mozilla's location service; system add-ons' updates from
++// Mozilla's update server, which can change the browser's code remotely, as an
++// experiment can; and IP protection, Mozilla's VPN through a Firefox account.
++pref("network.connectivity-service.enabled", false);
++pref("browser.region.update.enabled", false);
++pref("browser.region.network.url", "");
++pref("extensions.systemAddon.update.enabled", false);
++pref("browser.ipProtection.enabled", false);
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Analytics.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Analytics.kt
+index e72e6b933c..31ca66c35c 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Analytics.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/Analytics.kt
+@@ -4,7 +4,6 @@
+ 
+ package org.mozilla.fenix.components
+ 
+-import android.app.Application
+ import android.app.PendingIntent
+ import android.content.Context
+ import android.content.Intent
+@@ -19,7 +18,6 @@ import mozilla.components.lib.crash.sentry.SentryService
+ import mozilla.components.lib.crash.sentry.eventprocessors.CrashMetadataEventProcessor
+ import mozilla.components.lib.crash.service.CrashReporterService
+ import mozilla.components.lib.crash.service.GleanCrashReporterService
+-import mozilla.components.lib.crash.service.socorro.MozillaSocorroService
+ import mozilla.components.lib.crash.store.CrashReportOption
+ import mozilla.components.support.ktx.android.content.isMainProcess
+ import mozilla.components.support.utils.Browsers
+@@ -31,7 +29,6 @@ import org.mozilla.fenix.Config
+ import org.mozilla.fenix.HomeActivity
+ import org.mozilla.fenix.R
+ import org.mozilla.fenix.ReleaseChannel
+-import org.mozilla.fenix.components.metrics.AdjustMetricsService
+ import org.mozilla.fenix.components.metrics.DefaultMetricsStorage
+ import org.mozilla.fenix.components.metrics.FirstSessionMetricsService
+ import org.mozilla.fenix.components.metrics.GleanMetricsService
+@@ -45,10 +42,8 @@ import org.mozilla.fenix.crashes.CrashFactCollector
+ import org.mozilla.fenix.crashes.NimbusExperimentDataProvider
+ import org.mozilla.fenix.crashes.ReleaseRuntimeTagProvider
+ import org.mozilla.fenix.crashes.crashReportOption
+-import org.mozilla.fenix.ext.getCustomGleanServerUrlIfAvailable
+ import org.mozilla.fenix.utils.Settings
+ import org.mozilla.geckoview.BuildConfig.MOZ_APP_BUILDID
+-import org.mozilla.geckoview.BuildConfig.MOZ_APP_VENDOR
+ import org.mozilla.geckoview.BuildConfig.MOZ_APP_VERSION
+ import org.mozilla.geckoview.BuildConfig.MOZ_UPDATE_CHANNEL
+ 
+@@ -62,7 +57,6 @@ class Analytics(
+ ) {
+     val crashReporter: CrashReporter by lazy {
+         val services = mutableListOf<CrashReporterService>()
+-        val distributionId = "Mozilla"
+ 
+         if (isSentryEnabled()) {
+             val sentryService =
+@@ -92,17 +86,7 @@ class Analytics(
+             services.add(sentryService)
+         }
+ 
+-        // The name "Fenix" here matches the product name on Socorro and is unrelated to the actual app name:
+-        // https://bugzilla.mozilla.org/show_bug.cgi?id=1523284
+-        val socorroService =
+-            MozillaSocorroService(
+-                context,
+-                appName = "Fenix",
+-                vendor = MOZ_APP_VENDOR,
+-                releaseChannel = MOZ_UPDATE_CHANNEL,
+-                distributionId = distributionId,
+-            )
+-        services.add(socorroService)
++        // encriox (W17's decision 3): no crash report reaches Mozilla's Socorro.
+ 
+         val intent =
+             Intent(context, HomeActivity::class.java).apply {
+@@ -122,17 +106,11 @@ class Analytics(
+                 crashReportingIntentFlags,
+             )
+ 
+-        val gleanServerEndpoint =
+-            if (Config.channel.isNightlyOrDebug) {
+-                // for testing, if custom glean server url is set in the secret menu, use it to initialize Glean
+-                getCustomGleanServerUrlIfAvailable(context)
+-            } else {
+-                null
+-            }
+-
+         CrashReporter(
+             context = context,
+             services = services,
++            // Through Glean, which sends nothing in encriox (GleanHelper.kt); kept as the one service a crash
++            // reporter needs.
+             telemetryServices =
+                 listOf(
+                     GleanCrashReporterService(
+@@ -141,7 +119,7 @@ class Analytics(
+                         appVersion = MOZ_APP_VERSION,
+                         appBuildId = MOZ_APP_BUILDID,
+                         isUploadEnabled = settings.isTelemetryEnabled,
+-                        serverEndpoint = gleanServerEndpoint,
++                        serverEndpoint = null,
+                     )
+                 ),
+             shouldPrompt = CrashReporter.Prompt.ALWAYS,
+@@ -150,7 +128,8 @@ class Analytics(
+                     appName = context.getString(R.string.app_name),
+                     organizationName = "Mozilla",
+                 ),
+-            enabled = true,
++            // encriox: no crash is offered for reporting, as none would be sent.
++            enabled = false,
+             nonFatalCrashIntent = pendingIntent,
+             useLegacyReporting = settings.crashReportOption() != CrashReportOption.Auto,
+             runtimeTagProviders =
+@@ -181,11 +160,6 @@ class Analytics(
+         MetricController.create(
+             listOf(
+                 GleanMetricsService(context),
+-                AdjustMetricsService(
+-                    application = context as Application,
+-                    storage = metricsStorage,
+-                    crashReporter = crashReporter,
+-                ),
+                 FirstSessionMetricsService(context),
+                 InstallReferrerMetricsService(context, settings),
+                 GleanUsageReportingMetricsService(gleanProfileIdStore = GleanProfileIdPreferenceStore(context)),
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/GleanHelper.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/GleanHelper.kt
+index a9f8176a85..477b27a1e3 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/GleanHelper.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/GleanHelper.kt
+@@ -6,10 +6,12 @@ package org.mozilla.fenix.components
+ 
+ import android.content.Context
+ import mozilla.components.concept.fetch.Client
+-import mozilla.components.service.glean.net.ConceptFetchHttpUploader
+ import mozilla.components.support.base.log.logger.Logger
+ import mozilla.telemetry.glean.Glean
+ import mozilla.telemetry.glean.config.Configuration
++import mozilla.telemetry.glean.internal.UploadResult
++import mozilla.telemetry.glean.net.CapablePingUploadRequest
++import mozilla.telemetry.glean.net.PingUploader
+ import org.mozilla.experiments.nimbus.Nimbus.Pings as NimbusPings
+ import org.mozilla.fenix.BuildConfig
+ import org.mozilla.fenix.Config
+@@ -28,6 +30,16 @@ import org.mozilla.fenix.nimbus.FxNimbus
+  * about initializing Glean. [isTelemetryUploadEnabled] indicate if telemetry should be enabled to be uploaded. [client]
+  * an instance of [Client] used to upload metrics.
+  */
++/**
++ * Where encriox's Glean sends its pings: nowhere (encriox W17's decision 3). Each is dropped as undeliverable, so that
++ * Glean keeps none, and none reaches Mozilla, whatever the telemetry setting says, its deletion request included.
++ */
++private object NoPingUpload : PingUploader {
++    override fun upload(request: CapablePingUploadRequest): UploadResult = UploadResult.UnrecoverableFailure(0)
++}
++
++// encriox: [client] is not used, as no ping is uploaded; kept so that its callers stay Fenix's.
++@Suppress("UNUSED_PARAMETER")
+ fun initializeGlean(applicationContext: Context, logger: Logger, isTelemetryUploadEnabled: Boolean, client: Client) {
+     logger.debug("Initializing Glean (uploadEnabled=$isTelemetryUploadEnabled})")
+ 
+@@ -43,11 +55,7 @@ fun initializeGlean(applicationContext: Context, logger: Logger, isTelemetryUplo
+     val configuration =
+         Configuration(
+             channel = BuildConfig.BUILD_TYPE,
+-            httpClient =
+-                ConceptFetchHttpUploader(
+-                    lazy(LazyThreadSafetyMode.NONE) { client },
+-                    supportsOhttp = true,
+-                ),
++            httpClient = NoPingUpload,
+             enableEventTimestamps = FxNimbus.features.glean.value().enableEventTimestamps,
+             delayPingLifetimeIo = FxNimbus.features.glean.value().delayPingLifetimeIo,
+             pingLifetimeThreshold = FxNimbus.features.glean.value().pingLifetimeThreshold,
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/experiments/NimbusSetup.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/experiments/NimbusSetup.kt
+index fef47df19c..edcc7ee5e2 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/experiments/NimbusSetup.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/experiments/NimbusSetup.kt
+@@ -34,6 +34,8 @@ private const val TIME_OUT_LOADING_EXPERIMENT_FROM_DISK_MS = 200L
+ private val logger = Logger("service/Nimbus")
+ 
+ /** Create the Nimbus singleton object for the Fenix app. */
++// encriox: [remoteSettingsService] is not used, as Nimbus has no server; kept so that its caller stays Fenix's.
++@Suppress("UNUSED_PARAMETER")
+ fun createNimbus(
+     context: Context,
+     settings: Settings,
+@@ -55,17 +57,8 @@ fun createNimbus(
+             isFirstRun = isAppFirstRun,
+         )
+ 
+-    val serverSettings: NimbusServerSettings? = remoteSettingsService?.let { service ->
+-        NimbusServerSettings(
+-            rsService = service,
+-            collectionName =
+-                if (settings.nimbusUsePreview) {
+-                    "nimbus-preview"
+-                } else {
+-                    "nimbus-mobile-experiments"
+-                },
+-        )
+-    }
++    // encriox (W17's decision 3): no experiments, which can turn a feature on remotely, so Nimbus has no server.
++    val serverSettings: NimbusServerSettings? = null
+ 
+     // The name "fenix" here corresponds to the app_name defined for the family of apps
+     // that encompasses all of the channels for the Fenix app.  This is defined upstream in
+@@ -87,7 +80,6 @@ fun createNimbus(
+         .apply {
+             url = urlString
+             errorReporter = context::reportError
+-            initialExperiments = R.raw.initial_experiments
+             timeoutLoadingExperiment = TIME_OUT_LOADING_EXPERIMENT_FROM_DISK_MS
+             sharedPreferences = settings.preferences
+             isFirstRun = isAppFirstRun
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+index 5630e496ee..9716a0850b 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+@@ -200,7 +200,8 @@ class Settings(
+         lazyFeatureFlagBooleanPreference(
+             appContext.getPreferenceKey(R.string.pref_key_pocket_homescreen_recommendations),
+             featureFlag = ContentRecommendationsFeatureHelper.isContentRecommendationsFeatureEnabled(appContext),
+-            defaultValue = { homescreenSections[HomeScreenSection.POCKET] == true },
++            // encriox (W17's decision 3): Mozilla's stories are off.
++            defaultValue = { false },
+         )
+ 
+     /** Indicates what simple toolbar shortcut key is currently selected. */
+@@ -242,7 +243,7 @@ class Settings(
+     val showPocketSponsoredStories by
+         lazyFeatureFlagBooleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_pocket_sponsored_stories),
+-            defaultValue = { homescreenSections[HomeScreenSection.POCKET_SPONSORED_STORIES] == true },
++            defaultValue = { false },
+             featureFlag = ContentRecommendationsFeatureHelper.isPocketSponsoredStoriesFeatureEnabled(appContext),
+         )
+ 
+@@ -701,10 +702,11 @@ class Settings(
+             default = false,
+         )
+ 
++    // encriox (W17's decision 3): off, and Glean sends nothing whatever it says (GleanHelper.kt).
+     var isTelemetryEnabled by
+         booleanPreference(
+             appContext.getPreferenceKey(R.string.pref_key_telemetry),
+-            default = true,
++            default = false,
+         )
+ 
+     var isMarketingTelemetryEnabled by
+@@ -1764,10 +1766,11 @@ class Settings(
+ 
+     fun incrementShowLoginsSecureWarningSyncCount() = loginsSecureWarningSyncCount.increment()
+ 
++    // encriox (W17's decision 3): off by default, as each suggestion sends what is typed to the search engine.
+     val shouldShowSearchSuggestions by
+         booleanPreference(
+             appContext.getPreferenceKey(R.string.pref_key_show_search_suggestions),
+-            default = true,
++            default = false,
+         )
+ 
+     val shouldAutocompleteInAwesomebar by
+@@ -2393,11 +2396,11 @@ class Settings(
+             default = { isAutofillSupported },
+         )
+ 
+-    /** Indicates if the Contile functionality should be visible. */
++    /** Indicates if the Contile functionality should be visible: sponsored shortcuts, off in encriox (W17). */
+     var showContileFeature by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_enable_contile),
+-            default = true,
++            default = false,
+         )
+ 
+     /** Blocklist used to filter items from the home screen that have previously been removed. */
+@@ -2779,7 +2782,8 @@ class Settings(
+     var showSponsoredSuggestions by
+         lazyFeatureFlagBooleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_show_sponsored_suggestions),
+-            defaultValue = { enableFxSuggest },
++            // encriox (W17's decision 3): no sponsored suggestions.
++            defaultValue = { false },
+             featureFlag = FeatureFlags.FX_SUGGEST,
+         )
+ 
+-- 
+2.47.3
+
