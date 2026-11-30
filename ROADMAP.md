@@ -145,7 +145,8 @@ sources are there, and are not repeated here:
      and measured 2026-11-26 (W31)**, stage 3's 0019: on the S24 not frozen in the background, and closed 300 s after
      it went there, twice; on the G6 too, the page read back. Its first run found the service refused where the
      vault's key came in the background, which 0020 fixes by starting it from the first window. 0020 is built, and
-     its code ran on the G6 in encriox's build (W30). Owed: a tap on the notification's Lock, measured.
+     its code ran on the G6 in encriox's build (W30). ~~Owed: a tap on the notification's Lock, measured.~~ **Measured on
+     the G6, 2026-11-27 (W32)**: the browser gone 1.05 s after the tap; the S24's is owed.
    - ~~**Whether a phone writes swapped memory to its storage** (W27): Samsung's RAM Plus can back swap with the
      phone's storage, and the S24 had compacted the frozen browser's memory and put 31 MB of encri's in swap. Read the
      S24's swap and zram setup; it bears on every key in memory, encri's own among them, so encri is told. S.~~
@@ -188,17 +189,22 @@ sources are there, and are not repeated here:
    - ~~**The spikes' patches that are encriox's**, about 20 of 30, rewritten without the gate and with `.encriox.key`,
      M.~~ **Done 2026-11-26 (W30)**, as the series' patches 0009 to 0018, with closing at a lock and the foreground
      service. Owed: a run of a build of the series on the phones.
-   - **What the spikes left**: ~~closing at a lock, carried from the spike's patch 0012 (W20)~~ carried (W30); Fenix's
-     records of pages, L;
-     Mozilla's services off, with a check that a session reaches no other server, M; a key that does not open the
-     profile, S; the About screen's line, naming the Firefox release and where the source is (W9, W18), and the
-     version, S.
-   - **The checks**, from the spikes' `check-plaintext`, `check-lockstore`, `check-unlock` and `check-stopped`, run by
-     the script that follows each Firefox release (W9), M.
+   - **What the spikes left**: ~~closing at a lock, carried from the spike's patch 0012 (W20)~~ carried (W30); ~~Fenix's
+     records of pages, L~~ **the saved tabs, a collection's tabs and a closed tab's history sealed, every thumbnail,
+     every icon, the downloads list and Gecko's service workers in memory, 2026-11-27 (W32)**, a page's marker in no
+     file on the G6; owed, five Room databases, recently closed tabs' list, collections, tab groups, pinned top sites
+     and web apps' manifests; ~~Mozilla's services off, M~~ **off but Remote Settings and Safe Browsing (W32)**,
+     with `scripts/check-servers` written, owed its run on a phone with network, and Firefox accounts' and Sync's entry
+     points; ~~a key that does not open the profile, S~~ **done (W32)**, measured on the G6; ~~the About screen's line,
+     naming the Firefox release and where the source is (W9, W18), and the version, S~~ **done (W32)**.
+   - **The checks**, from the spikes' ~~`check-plaintext`~~ **`scripts/check-plaintext`, and `check-servers`, 2026-11-27
+     (W32)**, `check-lockstore`, `check-unlock` and `check-stopped`, run by the script that follows each Firefox
+     release (W9), M.
    - **The key and the registry**: ~~the user makes encriox's key on the key machine with encri's kit (encri D141)~~
      **made 2026-11-20**, `encriox-app-signing`, with a transparency key of its own, by the suite's key tool, each
-     password in its store and seen by no one (the superproject's `keys/`); then its entry in encri-api's registry,
-     `registry/com.systemhalted.encriox.app` with a floor (W8, encri D130).
+     password in its store and seen by no one (the superproject's `keys/`); then ~~its entry in encri-api's registry,
+     `registry/com.systemhalted.encriox.app` with a floor (W8, encri D130)~~ **its entry written 2026-11-27**, encri-api's
+     L28, on the branch `registry-encriox` for the user's review, then encri's pin at a commit with it.
    - **The first usable build**, signed, on the S9, the A20 and the S24, the S24's rounds each named to the user
      first (W17, flag 1), and used for some days. Then a signed build at every Firefox release, every two weeks.
 
@@ -279,5 +285,20 @@ the rest. **All five fixed 2026-11-26 (W28).**
 - ~~**S4 — A download into the vault that stopped shows as failed**, a cancelled one too, where Fenix's own writer
   shows it paused or cancelled (W5, flag 2). *Try again* starts it from the start.~~ **Fixed 2026-11-20 (W19)**, stage
   1's patch 0020: it shows as paused or cancelled, and *Resume* brings it whole from the start, on the A20.
+
+Found 2026-11-27, the first three fixed (W32):
+
+- ~~**S2 — After a stop, Android 9 starts the browser again in the background**, through the foreground service it
+  takes for crashed: there the browser takes the vault's keys and closes, and is started again. W31's service from
+  the first window brought it to every stop, a refused unlock's among them.~~ Fixed: the service is stopped before
+  the process ends (patch 0014).
+- ~~**S2 — encriox's release type ends at Adjust's start**, with no Adjust token, once a user accepts marketing
+  data.~~ Fixed: Adjust is gone (patch 0022).
+- ~~**S4 — The spikes' `centre` types into a field no longer on the screen**, read from the last dump's file when a
+  dump fails.~~ Fixed: the file is removed before each dump.
+- **S4 — The five-minute close looks like a crash**: the browser is gone from the screen and the recent apps with no
+  word, and in the spike every tab with it, as its tabs are private; the S24's user took it for one on 2026-11-27, its
+  log saying *browser closes: 300s in the background* and Android recording no crash. encriox keeps its tabs, sealed.
+  A notification left behind, saying it closed and why, is the user's to decide (W27).
 
 What the records left open, the study's *Open questions* included, is in `docs/decisions/open-questions.md`.

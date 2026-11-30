@@ -4,6 +4,20 @@ What happened, newest first. Why is in `docs/decisions/`, and what is next is in
 
 ## Unreleased
 
+### What the spikes left: the About screen, a refused key, Mozilla's services and the records of pages (2026-11-27)
+
+The series grew to twenty-three patches (W32). The About screen names the Firefox release encriox is built on and
+where its source is, and says encriox is not Mozilla's; a release's version is the release's and encriox's count,
+*161.0-1*. A vault's key that does not open the profile stops the browser, which offers, asked twice, to start a new
+one. Mozilla's services are off but Remote Settings' lists and Safe Browsing: no telemetry leaves, no experiment, no
+crash report, no attribution, no sponsored tile or story, and search suggestions are off by default. The saved tabs, a
+collection's tabs and a closed tab's history are sealed under a key from the vault's, and every thumbnail and icon,
+the downloads list and Gecko's service workers are kept in memory: on the G6, a page's marker is in no file. Two checks of
+encriox's own, `check-plaintext` and `check-servers`; the second waits for a phone with network. encriox's registry
+entry is written in encri-api, on a branch for review (L28). Three bugs fixed: Android 9 started the browser again after
+a stop, through its foreground service; the release type would end at Adjust's start; and the spikes' screen helper
+could type into a field no longer there.
+
 ### encriox's series on Firefox 161.0, with the spikes' patches that are its own (2026-11-27)
 
 The series moved onto Firefox 161.0, its seven patches applying unchanged (W30), and grew to nineteen: Fenix's

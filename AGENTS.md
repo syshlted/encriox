@@ -56,7 +56,7 @@ what is next.
 
 | Brief | Covers |
 |---|---|
-| `encriox.md` | encriox's own build: `firefox-release`, `patches/`, `scripts/fetch`, `build` and `mozconfig`, the encri-api pin and `scripts/ci/encri-api`, and `LICENSE` |
+| `encriox.md` | encriox's own build: `firefox-release`, `patches/`, `scripts/fetch`, `build` and `mozconfig`, the encri-api pin and `scripts/ci/encri-api`, its checks `scripts/check-*`, and `LICENSE` |
 | `spike.md` | the spikes, stages 1 to 3, `scripts/spike/**` |
 
 ## Hard constraints

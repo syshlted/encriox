@@ -6,6 +6,7 @@ paths:
   - "scripts/build"
   - "scripts/mozconfig"
   - "scripts/ci/**"
+  - "scripts/check-*"
   - "config/**"
   - "LICENSE"
 ---
@@ -17,13 +18,14 @@ commit (W9); `patches/` is its series on that tag; `scripts/fetch` makes a shall
 committed on a branch of its own, `encriox`; and `scripts/build` compiles it with `scripts/mozconfig`, Gecko and
 application-services' megazord from the checkout, then Fenix against them, debug or encriox's own release type, with
 encri-api's client from source (W26, W30). `config/encri-api.pin` names the encri-api commit it is built against, and
-`scripts/ci/encri-api` puts a checkout there or says whether it is, as the companions' does. `LICENSE` is here too.
+`scripts/ci/encri-api` puts a checkout there or says whether it is, as the companions' does. `scripts/check-plaintext`
+and `scripts/check-servers` are encriox's own checks, on a phone, of a debuggable build (W32). `LICENSE` is here too.
 This brief is level 1; full records are in `docs/decisions/`.
 
 ## What the series holds
 
-Nineteen patches on Firefox 161.0 (W30): stage 3's sealing, encriox's build type and package, its Gecko prefs, the
-spikes' patches that are encriox's, rewritten without the gate, and its name:
+Twenty-three patches on Firefox 161.0 (W30, W32): stage 3's sealing, encriox's build type and package, its Gecko
+prefs, the spikes' patches that are encriox's, rewritten without the gate, its name, and what the spikes left:
 
 | Patch | What it carries | From the spikes |
 |---|---|---|
@@ -46,10 +48,14 @@ spikes' patches that are encriox's, rewritten without the gate, and its name:
 | 0017 | downloads into the vault, whole or not at all | stage 1's 0003, 0008, 0020 |
 | 0018 | a private tab's thumbnail in memory | stage 1's 0013, 0014 |
 | 0019 | encriox's name in Fenix and in Gecko's unofficial brand | none (W30) |
+| 0020 | the About screen's Firefox release and source, and that encriox is not Mozilla's | none (W9, W18, W32) |
+| 0021 | a vault's key that does not open the profile stops the browser, and a new profile, asked twice | none (W32) |
+| 0022 | Mozilla's services off, but Remote Settings' lists and Safe Browsing | none (W32) |
+| 0023 | the tabs sealed, every thumbnail and icon, the downloads list and service workers in memory | stage 1's 0013 (W32) |
 
 **The gate stays in the spikes**, with the loopback server, every tab private, the benches and the StrictMode that
-never kills. **What is still Fenix's**: its icons, its strings that name Firefox or Mozilla's services, Mozilla's
-services themselves, its records of pages, and the About screen's line (`ROADMAP.md`, item 6).
+never kills. **What is still Fenix's**: its icons and wordmark, its strings that name Firefox or Mozilla's services,
+Firefox accounts' and Sync's entry points, and five Room databases of pages (`ROADMAP.md`, item 6).
 
 ## Rules that hold here
 
@@ -96,6 +102,13 @@ services themselves, its records of pages, and the About screen's line (`ROADMAP
 - **Fenix's debug build is killed on the G6 at its first start**, by its own StrictMode listener, for a read of the
   disk in LG's framework, before any of Fenix's code runs: patch 0007, stage 1's 0004, ignores LG's two methods (W4,
   W26). Its log says `StrictMode violation suppressed` for each since.
+- **Fenix compiles with `-Werror`**: a parameter or a value a patch leaves unused fails the build; keep a caller's
+  parameter with `@Suppress("UNUSED_PARAMETER")` and a line saying why, rather than changing Fenix's callers.
+- **Android Components' `CrashReporter` requires a service**: given none, it ends the app at its start (W32).
+- **Android 9 starts a foreground service again after its process ends**, for all its `START_NOT_STICKY`, and the app
+  with it: stop the service before ending the process (W32).
+- **The G6 has no network**: Wi-Fi does not join, and `check-servers` refuses it; `check-plaintext` serves its page
+  through `adb reverse`, and needs none.
 - **mach makes a virtualenv for each new checkout**, and Firefox 160's requirements ask for pyyaml 6.0.3 under a
   6.0.4 constraint: pip's *ResolutionImpossible* heads the first build's log, and mach goes on without pyyaml's native
   loader. It is harmless.
@@ -129,9 +142,11 @@ services themselves, its records of pages, and the About screen's line (`ROADMAP
 | W26 | The series begins: the layout, and stage 3's sealing as six patches |
 | W28 | The series builds again; a damaged header is damage; a stopped repair is finished; what a tag says |
 | W30 | The series on 161.0, nineteen patches: a build type and package, prefs, the spikes' patches, the name |
+| W32 | Patches 0020 to 0023: About and the version, a refused key, Mozilla's services off, records of pages; two checks |
 
 ## Open here
 
-- The rest of `ROADMAP.md`'s item 6: the newest release, a build type and package of encriox's own, its branding and
-  prefs, and the spikes' patches that are encriox's, with the keys and the prompt at start.
-- W26's flags.
+- The rest of `ROADMAP.md`'s item 6: the Room databases of pages, Firefox accounts' and Sync's
+  entry points, `check-servers` on a phone with network, the other checks and the script that follows each release,
+  the icons, and the first usable build, signed.
+- W26's, W30's and W32's flags.
