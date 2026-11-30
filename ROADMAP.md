@@ -105,10 +105,15 @@ sources are there, and are not repeated here:
    HTTP cache's key the same way, and its prompt cannot work on GeckoView, whose `promptPassword` calls a method that
    does not exist. **Drafted 2026-11-26** (W30), each on a branch of this repository with a patch against Firefox's
    `main`, or the spike's for reference, and a draft of its bug, none filed: `upstream/quotamanager-encrypted-origin`,
-   `upstream/lockstore-wal-after-secure-delete`, `upstream/lockstore-stores-after-kek-move` (its port to `main` owed),
+   `upstream/lockstore-wal-after-secure-delete`, `upstream/lockstore-stores-after-kek-move` (~~its port to `main`
+   owed~~ **ported, W34**),
    `upstream/ac-stores-wait-on-themselves` and `upstream/geckoview-prompt-password`. Each says what it owes before it
    is submitted: a test, a build of `main`, a reviewer. The embedder's KEK and the launch guard are a request for a
-   feature, not a bug, and have no draft.
+   feature, not a bug, and have no draft. **Tests written 2026-11-29 (W34)**, one in each draft, and passed on
+   builds of `main`, desktop and Android, GeckoView's on the G6; each but the KEK move's, which tests what its fix
+   adds, fails without its fix. The KEK move's draft corrected, `main` moving the HTTP cache's key alone, and the
+   Android Components' draft carrying the fix of three of Mozilla's tests it breaks. Found there, not drafted: nss-rs
+   loads freebl by its bare name, so on a Linux with an NSS of its own every Lockstore gtest fails (W34).
 6. **The first usable build** (W17; `docs/first-usable-build.md`): encriox itself, built from this repository, signed
    with its own key and used every day on the user's phones, before anything is published. The user accepted the
    plan's seven recommendations: encriox closes at a lock; Fenix's own records of pages are sealed with the vault's
@@ -184,7 +189,8 @@ sources are there, and are not repeated here:
      optimised, without Fenix's `sharedUserId`, with a `.debug` type beside it, M;~~ **done 2026-11-26 (W30)**, Firefox
      161.0, and `com.systemhalted.encriox` with `.debug` beside it; the branding, every string and icon that names
      Firefox, M, ~~of which~~ **the names done (W30)**: owed, the icons, the alternative icons, for which a design is
-     the user's, and the strings, most of which go with Mozilla's services below; ~~Gecko's prefs as the build's
+     the user's, and ~~the strings, most of which go with Mozilla's services below~~ **the strings that name Firefox as
+     the app say encriox, in every locale, 2026-11-29 (W34)**; ~~Gecko's prefs as the build's
      defaults, S~~ **done (W30)**.
    - ~~**The spikes' patches that are encriox's**, about 20 of 30, rewritten without the gate and with `.encriox.key`,
      M.~~ **Done 2026-11-26 (W30)**, as the series' patches 0009 to 0018, with closing at a lock and the foreground
@@ -194,15 +200,19 @@ sources are there, and are not repeated here:
      every icon, the downloads list and Gecko's service workers in memory, 2026-11-27 (W32)**, a page's marker in no
      file on the G6; ~~owed, five Room databases, recently closed tabs' list, collections, tab groups, pinned top
      sites and web apps' manifests~~ **eight Room databases of pages kept in memory and sealed whole, and *Listen to
-     Page* off, 2026-11-28 (W33)**; ~~Mozilla's services off, M~~ **off but Remote Settings and Safe Browsing (W32)**,
+     Page* off, 2026-11-28 (W33)**; ~~Mozilla's services off, M~~
+     **off but Remote Settings and Safe Browsing (W32)**, **and Mozilla's screens, *Page summaries*, *Report broken
+     site* and Firefox Suggest with them (W34)**,
      with `scripts/check-servers` written, owed its run on a phone with network, and ~~Firefox accounts' and Sync's
      entry points~~ **every way to a Mozilla account closed (W33)**;
      ~~a key that does not open the profile, S~~ **done (W32)**, measured on the G6; ~~the About screen's line,
      naming the Firefox release and where the source is (W9, W18), and the version, S~~ **done (W32)**.
    - **The checks**, from the spikes' ~~`check-plaintext`~~ **`scripts/check-plaintext`, and `check-servers`, 2026-11-27
-     (W32)**, `check-lockstore`, `check-unlock` and `check-stopped`, run by the script that follows each Firefox
-     release (W9), M. The spikes' drive their gate, which W30 kept out of encriox: a harness of encriox's own in its
-     debug build, or checks that drive its screens, is the user's to say (W33).
+     (W32)**, **and `check-rekey` (W34)**, `check-lockstore`, `check-unlock` and `check-stopped`, run by ~~the
+     script that follows each Firefox release (W9), M~~ **`scripts/follow`, written 2026-11-29 (W34), which runs by
+     hand until the user says whether the checkout's commits need the signing key (W34, flag 12)**. The spikes'
+     drive their gate, which W30 kept out of encriox: a harness of encriox's own in its debug build, or checks that
+     drive its screens, is the user's to say (W33).
    - **The key and the registry**: ~~the user makes encriox's key on the key machine with encri's kit (encri D141)~~
      **made 2026-11-20**, `encriox-app-signing`, with a transparency key of its own, by the suite's key tool, each
      password in its store and seen by no one (the superproject's `keys/`); then ~~its entry in encri-api's registry,
@@ -222,7 +232,11 @@ sources are there, and are not repeated here:
 - **Following Firefox's releases** (W9): the file naming the release encriox is built on; the script that applies the
   series to the newest release tag, builds and tests, and stops at the first thing it cannot do; the About screen's
   line; and `README.md` and each release's `CHANGELOG.md` entry naming the release. ~~encriox's own version is
-  open~~ Its version is the Firefox release and its own count (W17). The script and the line come in item 6.
+  open~~ Its version is the Firefox release and its own count (W17). ~~The script and the line come in item 6.~~ The
+  line **done (W32)**, and the script, `scripts/follow`, **written (W34)**: rebased onto 162.0b3, a beta two weeks on,
+  two of the nineteen committed patches and four files of the nine since needed resolving by hand, and the build
+  needed encri-api on Fenix's AGP, 9.5.1 where the suite's is 9.4.1. Whether the suite's AGP follows Firefox's, or
+  encriox builds encri-client apart, is the user's to say (W34).
 - ~~**Where it is published**: GitHub releases, as the suite's open-source apps' builds are (encri D143), F-Droid, or
   Google Play, where encri is (encri D142). The user's to choose.~~ **Google Play alone, 2026-11-20 (W18)**, where
   encri is (encri D142), with each release's source on the public remote, as MPL-2.0 asks, and the Play listing and the
@@ -242,10 +256,12 @@ sources are there, and are not repeated here:
 - ~~**How encriox keeps its own key**: a document in the vault, as the spike does (W6, flag 1), the same wrapped by a
   Keystore key of its own, or wrapped by encri for its package, which is a change to the contract
   (`open-questions.md`).~~ **A hidden document in the vault, `.encriox.key`, for now (W10).**
-- **Changing a sealed database's key**, on the user's word, where it is thought compromised (W22): every page written
-  again into a new database under a key whose label carries a count, which then replaces the old. It protects what
-  is written after, not what the old key already opened. A rotation of `encriox.key` itself, which W6 never writes
-  over, is larger and not planned. M.
+- ~~**Changing a sealed database's key**, on the user's word, where it is thought compromised (W22): every page
+  written again into a new database under a key whose label carries a count, which then replaces the old. It
+  protects what is written after, not what the old key already opened.~~ **Done 2026-11-29 (W34)**, patch 0028:
+  Settings' *Change the keys of saved data*, for places', the logins' and autofill's databases at the next start,
+  measured on the G6 (`check-rekey`). A rotation of `encriox.key` itself, which W6 never writes over, is larger and not
+  planned.
 
 ## Later
 

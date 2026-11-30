@@ -20,13 +20,16 @@ commit (W9); `patches/` is its series on that tag; `scripts/fetch` makes a shall
 committed on a branch of its own, `encriox`; and `scripts/build` compiles it with `scripts/mozconfig`, Gecko and
 application-services' megazord from the checkout, then Fenix against them, debug or encriox's own release type, with
 encri-api's client from source (W26, W30). `config/encri-api.pin` names the encri-api commit it is built against, and
-`scripts/ci/encri-api` puts a checkout there or says whether it is, as the companions' does. `scripts/check-plaintext`
-and `scripts/check-servers` are encriox's own checks, on a phone, of a debuggable build (W32). `LICENSE` is here too.
+`scripts/ci/encri-api` puts a checkout there or says whether it is, as the companions' does. `scripts/check-plaintext`,
+`scripts/check-servers` and `scripts/check-rekey` are encriox's own checks, on a phone, of a debuggable build (W32,
+W34), and `scripts/build test` runs the series' unit tests. `scripts/follow` follows each Firefox release: the series
+rebased onto the newest tag, which `firefox-release` then names, written out, built and tested, stopping at the first
+thing it cannot do, and taken up again there (W9, W34); `scripts/test-follow` tests it. `LICENSE` is here too.
 This brief is level 1; full records are in `docs/decisions/`.
 
 ## What the series holds
 
-Twenty-five patches on Firefox 161.0 (W30, W32, W33): stage 3's sealing, encriox's build type and package, its Gecko
+Twenty-eight patches on Firefox 161.0 (W30, W32, W33, W34): stage 3's sealing, encriox's build type and package, its Gecko
 prefs, the spikes' patches that are encriox's, rewritten without the gate, its name, and what the spikes left:
 
 | Patch | What it carries | From the spikes |
@@ -56,10 +59,12 @@ prefs, the spikes' patches that are encriox's, rewritten without the gate, its n
 | 0023 | the tabs sealed, every thumbnail and icon, the downloads list and service workers in memory | stage 1's 0013 (W32) |
 | 0024 | `SealedRoom`: eight Room databases of pages in memory, sealed whole on disk; the crash reporter's in memory; *Listen to Page* off | none (W33) |
 | 0025 | Firefox accounts and Sync off: the sign-in's screen closes, and every way into it is gone | none (W33) |
+| 0026 | the strings that name Firefox as the app say encriox, in every locale | none (W34) |
+| 0027 | Mozilla's screens gone: Page summaries, Report broken site, Firefox Suggest, Data collection and the rest | none (W34) |
+| 0028 | a sealed store's key changed at the user's word, at the next start: obfsvfs's `rekey` and Settings' row | none (W34) |
 
 **The gate stays in the spikes**, with the loopback server, every tab private, the benches and the StrictMode that
-never kills. **What is still Fenix's**: its icons and wordmark, and its strings that name Firefox or Mozilla's services
-(`ROADMAP.md`, item 6).
+never kills. **What is still Fenix's**: its icons and wordmark (`ROADMAP.md`, item 6).
 
 ## Rules that hold here
 
@@ -118,6 +123,17 @@ never kills. **What is still Fenix's**: its icons and wordmark, and its strings 
 - **`Context.getDatabasePath` reads the disk**, and the components build their databases on the main thread, where the
   debug build's StrictMode ends the app: `SealedRoom` finds its files when it first uses them (W33).
 - **`adb shell` hands its words to the phone's shell**: a URL with `&` is quoted again for it (W33).
+- **obfsvfs shows SQLite a new, empty file as a sealed database's header**, its page size and reserved bytes fixed:
+  `VACUUM INTO` cannot write it, and says *out of memory*; SQLite's backup can (W34).
+- **A change to a component's UDL fails Fenix's build** until its Kotlin bindings, checked into Firefox's tree, are
+  generated again, after a build: `OBJDIR=<checkout>/obj-encriox scripts/spike/stage-3/bindings <checkout>` (W34).
+- **A full log buffer loses the busiest app's lines first**, the browser's, *chatty … expire*: a check that reads the
+  log empties it before a start (W34).
+- **`fetch` commits each patch in the checkout, signed**: without the key at hand, `follow` stops at the first (W34).
+- **Fenix's AGP and encri-api's must be one**: patch 0013 builds encri-api inside Fenix's Gradle build, and AGP refuses
+  two of its versions there, *Using multiple versions of the Android Gradle plugin*; 162's Fenix has 9.5.1 (W34).
+- **uiautomator finds no window at times**, *null root node*, for seconds on 162's History: a check reads again, up to
+  eight times (W34).
 - **The G6 has no network**: Wi-Fi does not join, and `check-servers` refuses it; `check-plaintext` serves its page
   through `adb reverse`, and needs none.
 - **mach makes a virtualenv for each new checkout**, and Firefox 160's requirements ask for pyyaml 6.0.3 under a
@@ -137,8 +153,12 @@ never kills. **What is still Fenix's**: its icons and wordmark, and its strings 
   database held its row, one visit and one bookmark, in the clear, with places' own 32 KiB pages and no reserved bytes,
   through obfsvfs as SQLite's default VFS; and a new process listed it in History again. Without patch 0007 it was
   killed at its first start.
-- **obfsvfs's 25 tests pass** at the tip on this machine (`check-obfsvfs-host`), stage 3's tip's 23 and two of W28's,
-  for a damaged header and a repair stopped once its copy was whole.
+- **obfsvfs's 28 tests pass** at the tip on this machine (`check-obfsvfs-host`), stage 3's tip's 23, two of W28's,
+  for a damaged header and a repair stopped once its copy was whole, and three of W34's, for the change of a key.
+- **The series on Firefox 162.0b3** (W34), a beta two weeks on, rebased three ways: 0008 and 0015 to resolve by hand,
+  and four files of 0020 to 0028's, about 15 minutes; built against encri-api on AGP 9.5.1, Fenix's, the bindings as
+  merged, obfsvfs's 28 tests and the series' 248 passing, and `check-plaintext`, `check-rekey` and the screens on the
+  G6.
 
 ## Decisions
 
@@ -155,9 +175,10 @@ never kills. **What is still Fenix's**: its icons and wordmark, and its strings 
 | W30 | The series on 161.0, nineteen patches: a build type and package, prefs, the spikes' patches, the name |
 | W32 | Patches 0020 to 0023: About and the version, a refused key, Mozilla's services off, records of pages; two checks |
 | W33 | Patches 0024 and 0025: Room's databases sealed whole, no Mozilla account; 0014's service stopped after a crash |
+| W34 | Patches 0026 to 0028: Firefox's strings, Mozilla's screens, a store's key changed; `follow`; the rebase measured |
 
 ## Open here
 
 - The rest of `ROADMAP.md`'s item 6: `check-servers` on a phone with network, the other checks, which need a harness
-  or the screens (W33), and the script that follows each release, the icons, and the first usable build, signed.
-- W26's, W30's, W32's and W33's flags.
+  or the screens (W33), `follow` run unattended (W34, flag 12), the icons, and the first usable build, signed.
+- W26's, W30's, W32's, W33's and W34's flags.

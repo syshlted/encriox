@@ -103,3 +103,5 @@ Each entry corrects a record. Its bold lead names the record possessively ("W1's
 - **W22's first flag, what a page's tag says** (2026-11-26, W28): that the page is one sealed under the key and changed
   in nothing since, not where it belongs nor that it is the newest copy of it; page 1's first 32 bytes are under no
   tag.
+- **W9's first flag, the rebase's cost** (2026-11-29, W34): measured once, on Firefox 162.0b3: rebased, two of nineteen
+  patches and four files of the nine since to resolve by hand, about 15 minutes.

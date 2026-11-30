@@ -4,6 +4,17 @@ What happened, newest first. Why is in `docs/decisions/`, and what is next is in
 
 ## Unreleased
 
+### Firefox's strings, Mozilla's screens, a store's key changed, and following a release (2026-11-29)
+
+The series grew to twenty-eight patches (W34). The strings that name Firefox as the app say encriox, in every
+locale. Mozilla's screens are gone: *Page summaries*, which sends a page's text to Mozilla, *Report broken site*,
+Firefox Suggest, Settings' *Data collection*, the onboarding's terms card, the crash page's report box and About's
+links to Mozilla's pages. Settings' *Change the keys of saved data* writes the history and bookmarks, the logins, and
+the cards and addresses again under new keys at the next start, measured on the G6 with `scripts/check-rekey`.
+`scripts/follow` follows each Firefox release, rebasing the series: on 162.0b3 two of its nineteen committed patches
+needed resolving by hand, and there, with encri-api on Fenix's newer AGP, it passed every check on the G6. The Mozilla
+drafts have their tests, passed on builds of Firefox's `main`, and the KEK move's its port to `main`.
+
 ### Fenix's Room databases sealed, and no Mozilla account (2026-11-28)
 
 The series grew to twenty-five patches (W33). Fenix's Room databases of pages, its pinned sites, collections, closed
