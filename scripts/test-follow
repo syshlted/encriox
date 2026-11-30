@@ -1,0 +1,51 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# follow against a fixture: a release whose change is near the patch's (am refuses, the rebase merges), then one that
+# conflicts with it, resolved by hand and followed again. Its commits are signed, as every commit is: the key at hand.
+#
+#   scripts/test-follow <scratch directory>
+set -eu
+F=${1:?usage: test-follow <scratch directory>}/follow-fixture
+here=$(cd "$(dirname "$0")" && pwd)
+FOLLOW=$here/follow FETCH=$here/fetch
+rm -rf "$F" && mkdir -p "$F"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=advice.detachedHead GIT_CONFIG_VALUE_0=false
+ok() { echo "ok: $*"; }
+no() { echo "FAIL: $*"; exit 1; }
+git init -q -b master "$F/up" && cd "$F/up"
+seq 1 10 > a.txt && git add a.txt && git commit -qm one && git tag -m FIREFOX_1_0_RELEASE FIREFOX_1_0_RELEASE
+sed -i 's/^7$/seven/' a.txt && git commit -qam two && git tag -m FIREFOX_2_0_RELEASE FIREFOX_2_0_RELEASE
+git switch -q -c work FIREFOX_1_0_RELEASE && sed -i 's/^5$/five/' a.txt && git commit -qam 'feat: five' && p=$(git format-patch -1 --zero-commit --no-numbered --stdout)
+git switch -q master && sed -i 's/^5$/FIVE/' a.txt && git commit -qam three && git tag -m FIREFOX_3_0_RELEASE FIREFOX_3_0_RELEASE
+mkdir -p "$F/x/scripts/spike/stage-3" "$F/x/patches" && cd "$F/x"
+cp "$FOLLOW" scripts/follow && cp "$FETCH" scripts/fetch
+printf '#!/bin/sh\necho "build $*"\n' > scripts/build && cp scripts/build scripts/spike/stage-3/check-obfsvfs-host
+chmod +x scripts/*  scripts/spike/stage-3/*
+printf '%s\n' "$p" > patches/0001-feat-five.patch
+cat > firefox-release <<R
+FIREFOX_REPOSITORY=file://$F/up
+FIREFOX_TAG=FIREFOX_1_0_RELEASE
+FIREFOX_COMMIT=$(git -C "$F/up" rev-parse 'FIREFOX_1_0_RELEASE^{commit}')
+ENCRIOX_RELEASE=3
+R
+# git am alone refuses 2.0: the context moved.
+git -C "$F/up" switch -q --detach FIREFOX_2_0_RELEASE && ! git -C "$F/up" apply --check "$F/x/patches/0001-feat-five.patch" 2>/dev/null && ok "git apply refuses 2.0" || no "git apply refuses 2.0"
+git -C "$F/up" switch -q master
+scripts/follow -t FIREFOX_2_0_RELEASE "$F/c2" > "$F/log2" 2>&1 || { cat "$F/log2"; no "follow 2.0"; }
+grep -q 'FIREFOX_TAG=FIREFOX_2_0_RELEASE' firefox-release && grep -q 'ENCRIOX_RELEASE=1' firefox-release && ok "2.0 named" || no "2.0 named"
+[ "$(git -C "$F/c2" show HEAD:a.txt | sed -n '5p;7p' | tr '\n' ' ')" = "five seven " ] && ok "2.0: both changes" || no "2.0: both changes"
+git -C "$F/c2" apply --check -R "$F"/x/patches/0001-*.patch && ok "patches/ rewritten against 2.0" || no "patches/ rewritten against 2.0"
+grep -q 'build .*c2 test' "$F/log2" && ok "built and tested" || no "built and tested"
+scripts/follow -t FIREFOX_2_0_RELEASE "$F/c2b" > "$F/log2b" 2>&1 && grep -q 'built on FIREFOX_2_0_RELEASE already' "$F/log2b" && ok "a new directory on the same tag: nothing to do" || no "a new directory on the same tag: nothing to do"
+# 3.0 conflicts: follow stops, a person resolves, follow again resumes.
+! scripts/follow -t FIREFOX_3_0_RELEASE "$F/c3" > "$F/log3" 2>&1 && grep -q 'did not merge' "$F/log3" && ok "3.0 stops at the conflict" || no "3.0 stops at the conflict"
+grep -q 'FIREFOX_TAG=FIREFOX_2_0_RELEASE' firefox-release && ok "firefox-release untouched by the stop" || no "firefox-release untouched by the stop"
+! scripts/follow -t FIREFOX_3_0_RELEASE "$F/c3" > "$F/log3b" 2>&1 && grep -q 'not finished' "$F/log3b" && ok "unfinished rebase refused" || no "unfinished rebase refused"
+cd "$F/c3" && printf '1\n2\n3\n4\nfive\n6\nseven\n8\n9\n10\n' > a.txt && git add a.txt && GIT_EDITOR=true git rebase --continue >/dev/null && cd "$F/x"
+scripts/follow -t FIREFOX_3_0_RELEASE "$F/c3" > "$F/log3c" 2>&1 || { cat "$F/log3c"; no "resume"; }
+grep -q 'where it stopped' "$F/log3c" && grep -q 'FIREFOX_TAG=FIREFOX_3_0_RELEASE' firefox-release && ok "resumed, 3.0 named" || no "resumed, 3.0 named"
+grep -q '^-FIVE' patches/0001-*.patch && grep -q '^From 0000000000000000000000000000000000000000' patches/0001-*.patch && [ "$(ls patches | wc -l)" = 1 ] && ok "patches/ the resolved series, zero-commit" || no "patches/ the resolved series, zero-commit"
+echo "all passed"

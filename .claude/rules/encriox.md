@@ -4,6 +4,8 @@ paths:
   - "patches/**"
   - "scripts/fetch"
   - "scripts/build"
+  - "scripts/follow"
+  - "scripts/test-follow"
   - "scripts/mozconfig"
   - "scripts/ci/**"
   - "scripts/check-*"

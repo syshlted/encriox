@@ -7,27 +7,31 @@
 # Fenix against that GeckoView and those components, with this directory's mozconfig and encri-api's client from
 # source, from the checkout ENCRI_API_DIR names, ../encri-api beside this repository by default (W30).
 #
-#   scripts/build <firefox checkout> [debug | release]
+#   scripts/build <firefox checkout> [debug | release | test]
 #
 # `debug` is com.systemhalted.encriox.debug, and `release` encriox's own type, com.systemhalted.encriox, minified and
 # unsigned, for the key machine to sign (W30, encri D141). The checkout, its objdir and mach's state, with the
 # toolchains it bootstraps, belong on the drive for large builds (W7); the state goes beside the checkout unless
 # MOZBUILD_STATE_PATH says otherwise. The APKs are under
-# <firefox checkout>/obj-encriox/gradle/build/mobile/android/fenix/app/outputs/apk/<debug|release>/.
+# <firefox checkout>/obj-encriox/gradle/build/mobile/android/fenix/app/outputs/apk/<debug|release>/. `test` runs the
+# series' unit tests, Android Components' that it changes, and fails where their results say a test failed.
 # Run no other Gradle build in the suite at the same time: this one includes encri-api, as the companions' do.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
-firefox=$(cd "${1:?usage: build <firefox checkout> [debug | release]}" && pwd)
+firefox=$(cd "${1:?usage: build <firefox checkout> [debug | release | test]}" && pwd)
 encri_api=$(cd "${ENCRI_API_DIR:-$here/../../encri-api}" && pwd)
 . "$here/../firefox-release"
-case ${2:-debug} in
+type=${2:-debug}
+case $type in
     debug) task=fenix:assembleDebug ;;
     # Unsigned: Fenix's release template signs with the debug key unless told not to. Its version name is the
     # release's and encriox's count, 161.0-1; its version code Fenix's, from the build's time (W17's decision 5).
     release) task="fenix:assembleRelease -PdisableDebugSigning -PversionName=$(cat "$firefox/mobile/android/version.txt")-$ENCRIOX_RELEASE" ;;
-    *) echo "usage: build <firefox checkout> [debug | release]" >&2; exit 2 ;;
+    test) task=:components:support-utils:testDebugUnitTest ;;
+    *) echo "usage: build <firefox checkout> [debug | release | test]" >&2; exit 2 ;;
 esac
+results="$firefox/obj-encriox/gradle/build/mobile/android/android-components/components/support/utils/test-results"
 
 git -C "$firefox" merge-base --is-ancestor "$FIREFOX_COMMIT" HEAD 2>/dev/null ||
     { echo "build: $firefox is not built on $FIREFOX_TAG, $FIREFOX_COMMIT (firefox-release)" >&2; exit 1; }
@@ -62,6 +66,16 @@ rm -rf obj-encriox/gradle/build/mobile/android/fenix/app/intermediates/merged_ja
     obj-encriox/gradle/build/mobile/android/fenix/app/intermediates/incremental/*-mergeJavaRes
 # From the root build, where :geckoview is a project, so that Android Components takes this checkout's GeckoView.
 # shellcheck disable=SC2086 # $task is a task and its flags.
+# The last run's results go first, so that only this run's are read.
+[ "$type" != test ] || rm -rf "$results"
 # The About screen names the release and encriox's commit (W9, W18).
 ./mach --no-interactive gradle --console=plain -Pencri.api.dir="$encri_api" -Pencriox.firefoxTag="$FIREFOX_TAG" \
     -Pencriox.firefoxCommit="$FIREFOX_COMMIT" -Pencriox.commit="$(git -C "$here/.." rev-parse HEAD)" $task
+if [ "$type" = test ]; then
+    # The results, not Gradle's exit status, say whether the tests passed (the suite's AGENTS.md, Hazards).
+    set -- "$results"/testDebugUnitTest/TEST-*.xml
+    [ -e "$1" ] || { echo "build: no test results in $results" >&2; exit 1; }
+    ! grep -l -E '<testsuite [^>]*(failures|errors)="[1-9]' "$@" >&2 || { echo "build: tests failed" >&2; exit 1; }
+    grep -h -o '<testsuite [^>]*tests="[0-9]*"' "$@" | sed 's/.*tests="//; s/"//' |
+        awk '{ n += $1 } END { print "build: " n " tests passed" }'
+fi

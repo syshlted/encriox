@@ -1,0 +1,92 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Follows Firefox's releases (W9): finds the newest release tag, and where it is not the one `firefox-release` names,
+# makes a checkout with the series applied on the release it was written for (`fetch`), rebases it onto the new one,
+# three ways, patch by patch, names the new one in `firefox-release` and writes the series out into `patches/`, builds
+# it (`build`), runs the series' tests on this machine, then encriox's checks on each phone named, and stops at the
+# first thing it cannot do alone: a patch that does not merge, a build or a test that fails.
+#
+#   scripts/follow [-t tag] <directory> [adb serial …]
+#
+# The tag is the newest FIREFOX_<major>_<minor>[_<dot>]_RELEASE unless -t names one, as a beta's may be, to measure the
+# next rebase before it comes. Put the directory on the drive for large builds (W7). Where it is there already, follow
+# takes it up where it stopped, its rebase finished by hand. A phone named has the debug build installed over its
+# encriox, and needs encri with a test vault: the S24 only on its owner's word.
+#
+# What it leaves is a person's: a patch that did not merge, resolved and the rebase continued, then follow again with
+# the same arguments; `firefox-release` and `patches/` committed, README.md's and CHANGELOG.md's lines naming the
+# release, and the release built and signed on the key machine (W9, item 4).
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+tag=
+while getopts t: opt; do
+    case $opt in
+        t) tag=$OPTARG ;;
+        *) exit 2 ;;
+    esac
+done
+shift $((OPTIND - 1))
+target=${1:?usage: follow [-t tag] <directory> [adb serial …]}
+shift
+root=$(cd "$here/.." && pwd)
+release="$root/firefox-release"
+. "$release"
+stop() {
+    echo "follow: $*" >&2
+    exit 1
+}
+
+refs=$(git ls-remote --tags "$FIREFOX_REPOSITORY" 'refs/tags/FIREFOX_*')
+# Majors, minors and dots compared as numbers: 161_0 < 161_0_1 < 162_0. "RELEASE" in a dot's place sorts as 0.
+[ -n "$tag" ] || tag=$(printf '%s\n' "$refs" |
+    sed -n 's|.*refs/tags/\(FIREFOX_[0-9]*_[0-9]*\(_[0-9]*\)\{0,1\}_RELEASE\)$|\1|p' |
+    sort -t_ -k2,2n -k3,3n -k4,4n | tail -n 1)
+# A tag's commit, peeled where the tag is annotated.
+commit=$(printf '%s\n' "$refs" | awk -v t="refs/tags/$tag" '$2 == t "^{}" { p = $1 } $2 == t { c = $1 } END { print p ? p : c }')
+[ -n "$commit" ] || stop "no tag $tag at $FIREFOX_REPOSITORY"
+if [ "$tag" = "$FIREFOX_TAG" ] && [ ! -e "$target" ]; then
+    echo "follow: encriox is built on $tag already"
+    exit 0
+fi
+start=$(date +%s)
+if [ -e "$target" ]; then
+    echo "follow: $tag, in $target, where it stopped"
+else
+    echo "follow: $FIREFOX_TAG to $tag, $commit"
+    # Each patch is committed in the checkout, and signed, as every commit is: the key must be at hand (gpg-agent's).
+    "$here/fetch" "$target" || stop "fetch stopped in $target, above"
+    # Rebased, not applied to the new release: git merges each patch three ways from the release it was written on,
+    # where `git am` on the new one stops at every hunk whose context moved (W34: on 162.0b3, 2 of 19 stop, not 4).
+    git -C "$target" fetch --quiet --depth 1 origin tag "$tag"
+    git -C "$target" rebase --quiet --onto "$commit" "$FIREFOX_COMMIT" encriox ||
+        stop "a patch did not merge onto $tag, in $target: resolve it there, where \`git status\` names the
+files, \`git add\` them, \`git rebase --continue\`, then follow again with the same arguments"
+fi
+[ ! -d "$target/.git/rebase-merge" ] || stop "the rebase in $target is not finished: \`git rebase --continue\` there"
+[ "$(git -C "$target" branch --show-current)" = encriox ] && git -C "$target" merge-base --is-ancestor "$commit" HEAD ||
+    stop "$target is not encriox's series on $tag"
+echo "follow: rebased in $(($(date +%s) - start)) s"
+
+# The release named, and the series written out as it now is, together, for a person to commit.
+sed -i -e "s/^FIREFOX_TAG=.*/FIREFOX_TAG=$tag/" -e "s/^FIREFOX_COMMIT=.*/FIREFOX_COMMIT=$commit/" \
+    -e "s/^ENCRIOX_RELEASE=.*/ENCRIOX_RELEASE=1/" "$release"
+rm -f "$root"/patches/*.patch
+git -C "$target" format-patch -q -o "$root/patches" --no-numbered --zero-commit "$commit..encriox"
+"$here/build" "$target" debug || stop "the debug build of $tag failed, in $target"
+echo "follow: built in $(($(date +%s) - start)) s"
+"$here/spike/stage-3/check-obfsvfs-host" "$target" || stop "obfsvfs's tests failed on $tag"
+"$here/build" "$target" test || stop "the series' unit tests failed on $tag"
+
+apk="$target/obj-encriox/gradle/build/mobile/android/fenix/app/outputs/apk/debug/fenix-arm64-v8a-debug.apk"
+for serial in "$@"; do
+    "${ADB:-$HOME/Android/Sdk/platform-tools/adb}" -s "$serial" install -r "$apk" >/dev/null ||
+        stop "the debug build did not install on $serial"
+    "$here/check-plaintext" "$serial" || stop "check-plaintext failed on $serial, with $tag"
+done
+echo "follow: $tag built and tested in $(($(date +%s) - start)) s; firefox-release names it. Left: the checks on the
+phones not named, patches/ written out where it was rebased, both committed, README.md's and CHANGELOG.md's lines, and
+the release built and signed on the key machine"
