@@ -26,7 +26,10 @@ minutes in the background, and at once if it holds the keys in the
 background without the service, as a process started with no window
 would (W27, W31). The service is stopped before the process ends, or
 Android 9 takes it for crashed and starts it again, and the browser
-with it, in the background (W32).
+with it, in the background (W32). Where Android starts it again after
+a crash of the process that started it, with no window and nothing to
+deliver, it goes into the foreground, as Android requires, and stops
+(W33).
 
 The stage 1 spike's patches 0010 and 0016, the stage 2 spike's 0006,
 0010 and 0012, and stage 3's 0019 and 0020, as one, without the gate,
@@ -35,14 +38,14 @@ which stays in the spikes.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../fenix/app/src/main/AndroidManifest.xml    |  17 ++
- .../java/org/mozilla/fenix/encri/EncriHold.kt | 215 ++++++++++++++++++
- .../java/org/mozilla/fenix/encri/EncriKey.kt  | 180 +++++++++++++++
- .../mozilla/fenix/encri/EncriProfileSecret.kt | 178 +++++++++++++++
- .../org/mozilla/fenix/encri/EncriUnlock.kt    | 142 ++++++++++++
+ .../java/org/mozilla/fenix/encri/EncriHold.kt | 232 ++++++++++++++++++
+ .../java/org/mozilla/fenix/encri/EncriKey.kt  | 180 ++++++++++++++
+ .../mozilla/fenix/encri/EncriProfileSecret.kt | 178 ++++++++++++++
+ .../org/mozilla/fenix/encri/EncriUnlock.kt    | 142 +++++++++++
  .../fenix/encri/EncriUnlockActivity.kt        |  62 +++++
  .../org/mozilla/fenix/encri/EncriVault.kt     |  82 +++++++
  .../org/mozilla/fenix/gecko/GeckoProvider.kt  |   7 +
- 8 files changed, 883 insertions(+)
+ 8 files changed, 900 insertions(+)
  create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
  create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKey.kt
  create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
@@ -80,10 +83,10 @@ index e41386e1dd..077e5f32eb 100644
              android:exported="false"
 diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
 new file mode 100644
-index 0000000000..ffceafd469
+index 0000000000..78a9f0dff1
 --- /dev/null
 +++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,232 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -136,7 +139,10 @@ index 0000000000..ffceafd469
 +    private lateinit var close: (why: String) -> Unit
 +    private var holding = false
 +    private var inFront = false
-+    private var serving = false
++
++    /** Whether this process started [EncriHoldService], from a window of its own. */
++    var serving = false
++        private set
 +    private var backgroundSince = 0L
 +
 +    private val closeInBackground =
@@ -234,11 +240,33 @@ index 0000000000..ffceafd469
 +
 +    override fun onBind(intent: Intent?): IBinder? = null
 +
++    override fun onCreate() {
++        super.onCreate()
++        if (EncriHold.serving) return
++        // Started again by Android after the process that started it crashed, as Android 9 does for all its
++        // START_NOT_STICKY, with no window and no start to deliver: Android still requires it in the foreground, and
++        // ends the process otherwise, a second crash after the first. In the foreground, then, until it stops.
++        Log.i(TAG, "hold: service started again by Android, with no window: stopped")
++        foreground()
++        stopSelf()
++    }
++
 +    override fun onStartCommand(
 +        intent: Intent?,
 +        flags: Int,
 +        startId: Int,
 +    ): Int {
++        foreground()
++        if (intent?.action == ACTION_LOCK) {
++            Log.i(TAG, "hold: Lock tapped")
++            scope.launch { Log.i(TAG, "hold: the vault locked=${EncriVault.lock()}") }
++        }
++        // Never started again by Android: a browser ended in the background is started by its user, and asks for
++        // the vault.
++        return START_NOT_STICKY
++    }
++
++    private fun foreground() =
 +        ServiceCompat.startForeground(
 +            this,
 +            NOTIFICATION_ID,
@@ -249,14 +277,6 @@ index 0000000000..ffceafd469
 +                0
 +            },
 +        )
-+        if (intent?.action == ACTION_LOCK) {
-+            Log.i(TAG, "hold: Lock tapped")
-+            scope.launch { Log.i(TAG, "hold: the vault locked=${EncriVault.lock()}") }
-+        }
-+        // Never started again by Android: a browser ended in the background is started by its user, and asks for
-+        // the vault.
-+        return START_NOT_STICKY
-+    }
 +
 +    private fun notification() =
 +        NotificationCompat.Builder(this, channel())
