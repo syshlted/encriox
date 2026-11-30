@@ -1,0 +1,1011 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 05:01:22 +0000
+Subject: [PATCH] feat: keep Fenix's Room databases of pages in memory, sealed
+ whole
+
+Fenix's records of pages (encriox W17's decision 2, W33): Android
+Components' new SealedRoom, in support-utils, keeps a Room database in
+memory, and on disk only as one image of it, its schema, rows and
+version, sealed with AES-256-GCM under a key from the vault's, an HMAC
+under a label of the database's own, its name authenticated with it:
+databases/<name>.sealed. At the open the image is put back, and Room's
+own migrations run on an image an older release wrote, in the same
+transaction; after each change Room reports, the whole image is sealed
+and written again, on a thread of its own, and once at each start. A
+database Firefox wrote in the clear is read once, and deleted once its
+image is sealed.
+
+Eight databases are built so, every one that holds pages or sites: the
+pinned top sites, the collections, the recently closed tabs, web apps'
+manifests, sites' permissions, the sites logins are never saved for,
+tab groups and the protection dashboard's trackers by host. The crash
+reporter's database, written on the main thread at a crash, is kept in
+memory, and Firefox's file of it deleted. Listen to Page, on by default
+in the debug build, is off in every channel: it writes a page's text,
+spoken, to the cache in the clear.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../components/feature/logins/build.gradle    |   1 +
+ .../exceptions/db/LoginExceptionDatabase.kt   |   3 +-
+ .../feature/protection-dashboard/build.gradle |   1 +
+ .../dashboard/db/TrackersDatabase.kt          |   3 +-
+ .../feature/pwa/db/ManifestDatabase.kt        |   3 +-
+ .../feature/recentlyclosed/build.gradle       |   1 +
+ .../db/RecentlyClosedTabsDatabase.kt          |   3 +-
+ .../db/SitePermissionsDatabase.kt             |   3 +-
+ .../feature/tab-collections/build.gradle      |   1 +
+ .../collections/db/TabCollectionDatabase.kt   |   3 +-
+ .../storage/repository/TabGroupRepository.kt  |   3 +-
+ .../feature/top/sites/db/TopSiteDatabase.kt   |   3 +-
+ .../components/lib/crash/db/CrashDatabase.kt  |   6 +-
+ .../components/support/utils/build.gradle     |   1 +
+ .../components/support/utils/SealedRoom.kt    | 420 ++++++++++++++++++
+ .../support/utils/SealedRoomTest.kt           | 195 ++++++++
+ .../org/mozilla/fenix/FenixApplication.kt     |   5 +
+ .../mozilla/fenix/encri/EncriDatabaseKeys.kt  |  11 +
+ .../fenix/settings/SecretSettingsFragment.kt  |   3 +-
+ .../java/org/mozilla/fenix/utils/Settings.kt  |   4 +-
+ 20 files changed, 661 insertions(+), 12 deletions(-)
+ create mode 100644 mobile/android/android-components/components/support/utils/src/main/java/mozilla/components/support/utils/SealedRoom.kt
+ create mode 100644 mobile/android/android-components/components/support/utils/src/test/java/mozilla/components/support/utils/SealedRoomTest.kt
+
+diff --git a/mobile/android/android-components/components/feature/logins/build.gradle b/mobile/android/android-components/components/feature/logins/build.gradle
+index f8152ab618..d556dc1f3f 100644
+--- a/mobile/android/android-components/components/feature/logins/build.gradle
++++ b/mobile/android/android-components/components/feature/logins/build.gradle
+@@ -27,6 +27,7 @@ dependencies {
+     implementation project(':components:feature-prompts')
+     implementation project(':components:support-base')
+     implementation project(':components:support-ktx')
++    implementation project(':components:support-utils')
+ 
+     implementation libs.androidx.lifecycle.livedata
+     implementation libs.androidx.paging
+diff --git a/mobile/android/android-components/components/feature/logins/src/main/java/mozilla/components/feature/logins/exceptions/db/LoginExceptionDatabase.kt b/mobile/android/android-components/components/feature/logins/src/main/java/mozilla/components/feature/logins/exceptions/db/LoginExceptionDatabase.kt
+index 323cca03a4..a0f778799c 100644
+--- a/mobile/android/android-components/components/feature/logins/src/main/java/mozilla/components/feature/logins/exceptions/db/LoginExceptionDatabase.kt
++++ b/mobile/android/android-components/components/feature/logins/src/main/java/mozilla/components/feature/logins/exceptions/db/LoginExceptionDatabase.kt
+@@ -8,6 +8,7 @@ import android.content.Context
+ import androidx.room.Database
+ import androidx.room.Room
+ import androidx.room.RoomDatabase
++import mozilla.components.support.utils.buildSealed
+ 
+ /** Internal database for storing login exceptions. */
+ @Database(entities = [LoginExceptionEntity::class], version = 1)
+@@ -28,7 +29,7 @@ internal abstract class LoginExceptionDatabase : RoomDatabase() {
+                     LoginExceptionDatabase::class.java,
+                     "login_exceptions",
+                 )
+-                .build()
++                .buildSealed(context, "login_exceptions")
+                 .also {
+                     instance = it
+                 }
+diff --git a/mobile/android/android-components/components/feature/protection-dashboard/build.gradle b/mobile/android/android-components/components/feature/protection-dashboard/build.gradle
+index 6ee45f674b..f7db9aedca 100644
+--- a/mobile/android/android-components/components/feature/protection-dashboard/build.gradle
++++ b/mobile/android/android-components/components/feature/protection-dashboard/build.gradle
+@@ -30,6 +30,7 @@ dependencies {
+     implementation project(':components:lib-state')
+     implementation project(':components:compose-base')
+     implementation project(':components:support-base')
++    implementation project(':components:support-utils')
+     implementation project(':components:ui-icons')
+     implementation libs.androidx.core
+ 
+diff --git a/mobile/android/android-components/components/feature/protection-dashboard/src/main/java/mozilla/components/feature/protection/dashboard/db/TrackersDatabase.kt b/mobile/android/android-components/components/feature/protection-dashboard/src/main/java/mozilla/components/feature/protection/dashboard/db/TrackersDatabase.kt
+index 30db9f013e..a63f8aae57 100644
+--- a/mobile/android/android-components/components/feature/protection-dashboard/src/main/java/mozilla/components/feature/protection/dashboard/db/TrackersDatabase.kt
++++ b/mobile/android/android-components/components/feature/protection-dashboard/src/main/java/mozilla/components/feature/protection/dashboard/db/TrackersDatabase.kt
+@@ -8,6 +8,7 @@ import android.content.Context
+ import androidx.room.Database
+ import androidx.room.Room
+ import androidx.room.RoomDatabase
++import mozilla.components.support.utils.buildSealed
+ 
+ /** Internal database for saving tracker protection statistics. */
+ @Database(
+@@ -31,7 +32,7 @@ internal abstract class TrackersDatabase : RoomDatabase() {
+                     TrackersDatabase::class.java,
+                     "mozac_protection_dashboard_database",
+                 )
+-                .build()
++                .buildSealed(context, "mozac_protection_dashboard_database")
+                 .also {
+                     instance = it
+                 }
+diff --git a/mobile/android/android-components/components/feature/pwa/src/main/java/mozilla/components/feature/pwa/db/ManifestDatabase.kt b/mobile/android/android-components/components/feature/pwa/src/main/java/mozilla/components/feature/pwa/db/ManifestDatabase.kt
+index 8c31da0f36..b0048583cc 100644
+--- a/mobile/android/android-components/components/feature/pwa/src/main/java/mozilla/components/feature/pwa/db/ManifestDatabase.kt
++++ b/mobile/android/android-components/components/feature/pwa/src/main/java/mozilla/components/feature/pwa/db/ManifestDatabase.kt
+@@ -12,6 +12,7 @@ import androidx.room.RoomDatabase
+ import androidx.room.TypeConverters
+ import androidx.room.migration.Migration
+ import androidx.sqlite.db.SupportSQLiteDatabase
++import mozilla.components.support.utils.buildSealed
+ 
+ /** Internal database for storing web app manifests and metadata. */
+ @Database(entities = [ManifestEntity::class], version = 3)
+@@ -66,7 +67,7 @@ internal abstract class ManifestDatabase : RoomDatabase() {
+                     "manifests",
+                 )
+                 .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+-                .build()
++                .buildSealed(context, "manifests")
+                 .also {
+                     instance = it
+                 }
+diff --git a/mobile/android/android-components/components/feature/recentlyclosed/build.gradle b/mobile/android/android-components/components/feature/recentlyclosed/build.gradle
+index ddb93a2e19..e7198c76a3 100644
+--- a/mobile/android/android-components/components/feature/recentlyclosed/build.gradle
++++ b/mobile/android/android-components/components/feature/recentlyclosed/build.gradle
+@@ -35,6 +35,7 @@ dependencies {
+     implementation project(':components:concept-engine')
+     implementation project(':components:support-base')
+     implementation project(':components:support-ktx')
++    implementation project(':components:support-utils')
+ 
+     implementation libs.androidx.lifecycle.livedata
+     implementation libs.androidx.room.runtime
+diff --git a/mobile/android/android-components/components/feature/recentlyclosed/src/main/java/mozilla/components/feature/recentlyclosed/db/RecentlyClosedTabsDatabase.kt b/mobile/android/android-components/components/feature/recentlyclosed/src/main/java/mozilla/components/feature/recentlyclosed/db/RecentlyClosedTabsDatabase.kt
+index ee590130a9..76f4ff5fdc 100644
+--- a/mobile/android/android-components/components/feature/recentlyclosed/src/main/java/mozilla/components/feature/recentlyclosed/db/RecentlyClosedTabsDatabase.kt
++++ b/mobile/android/android-components/components/feature/recentlyclosed/src/main/java/mozilla/components/feature/recentlyclosed/db/RecentlyClosedTabsDatabase.kt
+@@ -8,6 +8,7 @@ import android.content.Context
+ import androidx.room.Database
+ import androidx.room.Room
+ import androidx.room.RoomDatabase
++import mozilla.components.support.utils.buildSealed
+ 
+ /** Internal database for storing recently closed tabs. */
+ @Database(entities = [RecentlyClosedTabEntity::class], version = 1)
+@@ -28,7 +29,7 @@ internal abstract class RecentlyClosedTabsDatabase : RoomDatabase() {
+                     RecentlyClosedTabsDatabase::class.java,
+                     "recently_closed_tabs",
+                 )
+-                .build()
++                .buildSealed(context, "recently_closed_tabs")
+                 .also {
+                     instance = it
+                 }
+diff --git a/mobile/android/android-components/components/feature/sitepermissions/src/main/java/mozilla/components/feature/sitepermissions/db/SitePermissionsDatabase.kt b/mobile/android/android-components/components/feature/sitepermissions/src/main/java/mozilla/components/feature/sitepermissions/db/SitePermissionsDatabase.kt
+index 698d9022c3..13f4d5a695 100644
+--- a/mobile/android/android-components/components/feature/sitepermissions/src/main/java/mozilla/components/feature/sitepermissions/db/SitePermissionsDatabase.kt
++++ b/mobile/android/android-components/components/feature/sitepermissions/src/main/java/mozilla/components/feature/sitepermissions/db/SitePermissionsDatabase.kt
+@@ -13,6 +13,7 @@ import androidx.room.TypeConverters
+ import androidx.room.migration.Migration
+ import androidx.sqlite.db.SupportSQLiteDatabase
+ import mozilla.components.concept.engine.permission.SitePermissions
++import mozilla.components.support.utils.buildSealed
+ 
+ /** Internal database for saving site permissions. */
+ @Database(entities = [SitePermissionsEntity::class], version = 9)
+@@ -42,7 +43,7 @@ internal abstract class SitePermissionsDatabase : RoomDatabase() {
+                 .addMigrations(Migrations.migration_6_7)
+                 .addMigrations(Migrations.migration_7_8)
+                 .addMigrations(Migrations.migration_8_9)
+-                .build()
++                .buildSealed(context, "site_permissions_database")
+                 .also { instance = it }
+         }
+     }
+diff --git a/mobile/android/android-components/components/feature/tab-collections/build.gradle b/mobile/android/android-components/components/feature/tab-collections/build.gradle
+index b92fd0ce99..744cad8c7d 100644
+--- a/mobile/android/android-components/components/feature/tab-collections/build.gradle
++++ b/mobile/android/android-components/components/feature/tab-collections/build.gradle
+@@ -36,6 +36,7 @@ dependencies {
+     implementation project(':components:feature-tabs')
+     implementation project(':components:support-base')
+     implementation project(':components:support-ktx')
++    implementation project(':components:support-utils')
+ 
+     implementation libs.androidx.lifecycle.livedata
+     implementation libs.androidx.paging
+diff --git a/mobile/android/android-components/components/feature/tab-collections/src/main/java/mozilla/components/feature/tab/collections/db/TabCollectionDatabase.kt b/mobile/android/android-components/components/feature/tab-collections/src/main/java/mozilla/components/feature/tab/collections/db/TabCollectionDatabase.kt
+index 4c2d4db8af..19eab916ed 100644
+--- a/mobile/android/android-components/components/feature/tab-collections/src/main/java/mozilla/components/feature/tab/collections/db/TabCollectionDatabase.kt
++++ b/mobile/android/android-components/components/feature/tab-collections/src/main/java/mozilla/components/feature/tab/collections/db/TabCollectionDatabase.kt
+@@ -8,6 +8,7 @@ import android.content.Context
+ import androidx.room.Database
+ import androidx.room.Room
+ import androidx.room.RoomDatabase
++import mozilla.components.support.utils.buildSealed
+ 
+ /** Internal database for storing collections and their tabs. */
+ @Database(entities = [TabCollectionEntity::class, TabEntity::class], version = 1)
+@@ -30,7 +31,7 @@ internal abstract class TabCollectionDatabase : RoomDatabase() {
+                     TabCollectionDatabase::class.java,
+                     "tab_collections",
+                 )
+-                .build()
++                .buildSealed(context, "tab_collections")
+                 .also {
+                     instance = it
+                 }
+diff --git a/mobile/android/android-components/components/feature/tabgroups-storage/src/main/java/mozilla/components/feature/tabgroups/storage/repository/TabGroupRepository.kt b/mobile/android/android-components/components/feature/tabgroups-storage/src/main/java/mozilla/components/feature/tabgroups/storage/repository/TabGroupRepository.kt
+index 9f421a4d39..d69d764234 100644
+--- a/mobile/android/android-components/components/feature/tabgroups-storage/src/main/java/mozilla/components/feature/tabgroups/storage/repository/TabGroupRepository.kt
++++ b/mobile/android/android-components/components/feature/tabgroups-storage/src/main/java/mozilla/components/feature/tabgroups/storage/repository/TabGroupRepository.kt
+@@ -20,6 +20,7 @@ import mozilla.components.feature.tabgroups.storage.database.TabGroupAssignment
+ import mozilla.components.feature.tabgroups.storage.database.TabGroupDatabase
+ import mozilla.components.support.utils.DateTimeProvider
+ import mozilla.components.support.utils.DefaultDateTimeProvider
++import mozilla.components.support.utils.buildSealed
+ 
+ /** Abstraction for interfacing with tab group storage. */
+ interface TabGroupRepository {
+@@ -105,7 +106,7 @@ class DefaultTabGroupRepository : TabGroupRepository {
+                     name = "tab_groups",
+                 )
+                 .addMigrations(TabGroupDatabase.MIGRATION_1_2)
+-                .build()
++                .buildSealed(applicationContext, "tab_groups")
+         this.ioDispatcher = ioDispatcher
+         this.dateTimeProvider = dateTimeProvider
+     }
+diff --git a/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/db/TopSiteDatabase.kt b/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/db/TopSiteDatabase.kt
+index 488ed1ae98..72862b6ef9 100644
+--- a/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/db/TopSiteDatabase.kt
++++ b/mobile/android/android-components/components/feature/top-sites/src/main/java/mozilla/components/feature/top/sites/db/TopSiteDatabase.kt
+@@ -10,6 +10,7 @@ import androidx.room.Room
+ import androidx.room.RoomDatabase
+ import androidx.room.migration.Migration
+ import androidx.sqlite.db.SupportSQLiteDatabase
++import mozilla.components.support.utils.buildSealed
+ 
+ /** Internal database for storing top sites. */
+ @Database(entities = [PinnedSiteEntity::class], version = 3)
+@@ -32,7 +33,7 @@ internal abstract class TopSiteDatabase : RoomDatabase() {
+                 )
+                 .addMigrations(Migrations.migration_1_2)
+                 .addMigrations(Migrations.migration_2_3)
+-                .build()
++                .buildSealed(context, "top_sites")
+                 .also {
+                     instance = it
+                 }
+diff --git a/mobile/android/android-components/components/lib/crash/src/main/java/mozilla/components/lib/crash/db/CrashDatabase.kt b/mobile/android/android-components/components/lib/crash/src/main/java/mozilla/components/lib/crash/db/CrashDatabase.kt
+index 6660ab5a16..a4edb6cc5d 100644
+--- a/mobile/android/android-components/components/lib/crash/src/main/java/mozilla/components/lib/crash/db/CrashDatabase.kt
++++ b/mobile/android/android-components/components/lib/crash/src/main/java/mozilla/components/lib/crash/db/CrashDatabase.kt
+@@ -44,10 +44,12 @@ internal abstract class CrashDatabase : RoomDatabase() {
+                 return it
+             }
+ 
+-            return Room.databaseBuilder(
++            // encriox (W17's decision 2): in memory, as no crash is offered for reporting, and its breadcrumbs can name
++            // the pages a crash came after. What Firefox wrote of it to disk goes.
++            context.applicationContext.deleteDatabase("crashes")
++            return Room.inMemoryDatabaseBuilder(
+                     context.applicationContext,
+                     CrashDatabase::class.java,
+-                    "crashes",
+                 )
+                 // We are allowing main thread queries here since we need to write to disk blocking
+                 // in a crash event before the process gets shutdown. At this point the app already
+diff --git a/mobile/android/android-components/components/support/utils/build.gradle b/mobile/android/android-components/components/support/utils/build.gradle
+index 4665ba250b..efa819df4d 100644
+--- a/mobile/android/android-components/components/support/utils/build.gradle
++++ b/mobile/android/android-components/components/support/utils/build.gradle
+@@ -33,6 +33,7 @@ dependencies {
+     implementation libs.androidx.compose.ui
+     implementation libs.androidx.core
+     implementation libs.androidx.documentfile
++    implementation libs.androidx.room.runtime
+     implementation libs.disklrucache
+     implementation libs.kotlinx.coroutines
+ 
+diff --git a/mobile/android/android-components/components/support/utils/src/main/java/mozilla/components/support/utils/SealedRoom.kt b/mobile/android/android-components/components/support/utils/src/main/java/mozilla/components/support/utils/SealedRoom.kt
+new file mode 100644
+index 0000000000..c1df64cf80
+--- /dev/null
++++ b/mobile/android/android-components/components/support/utils/src/main/java/mozilla/components/support/utils/SealedRoom.kt
+@@ -0,0 +1,420 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++package mozilla.components.support.utils
++
++import android.content.Context
++import android.database.Cursor
++import android.database.sqlite.SQLiteDatabase
++import android.util.AtomicFile
++import androidx.room.InvalidationTracker
++import androidx.room.RoomDatabase
++import androidx.sqlite.db.SupportSQLiteDatabase
++import androidx.sqlite.db.SupportSQLiteOpenHelper
++import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
++import java.io.ByteArrayOutputStream
++import java.io.DataInputStream
++import java.io.DataOutputStream
++import java.io.File
++import java.io.IOException
++import java.security.GeneralSecurityException
++import java.security.SecureRandom
++import java.util.concurrent.Executors
++import java.util.concurrent.atomic.AtomicBoolean
++import javax.crypto.Cipher
++import javax.crypto.spec.GCMParameterSpec
++import javax.crypto.spec.SecretKeySpec
++import mozilla.components.support.base.log.logger.Logger
++
++/**
++ * Builds the Room database [name] with [SealedRoom]: kept in memory and on disk only sealed, when the app has given
++ * [SealedRoom.keys]; otherwise as Firefox builds it, in a file of its own.
++ */
++fun <T : RoomDatabase> RoomDatabase.Builder<T>.buildSealed(
++    context: Context,
++    name: String,
++): T {
++    if (SealedRoom.keys == null) return build()
++    val store = SealedRoom.Store(context.applicationContext, name)
++    return openHelperFactory(store).build().also { store.watch(it) }
++}
++
++/**
++ * encriox (its W17's decision 2): a Room database of the browser's records of pages, its pinned sites, collections,
++ * closed tabs, sites' permissions and the like, kept in memory, and on disk only as a whole image sealed with
++ * AES-256-GCM under a key the app gives in [keys], never in the clear: `<name>.sealed` in the databases' directory.
++ *
++ * At its open the image's schema, its rows and its version are put back before Room looks at the database, and Room's
++ * own migrations run on an image an older release wrote, in the same transaction: one that fails leaves it empty. After each change Room reports, the whole image is
++ * sealed and written again, on a thread of its own. A database Firefox wrote in the clear is read once, and deleted
++ * once its image is sealed. An image that does not open under the key is kept as it is and never written over: the
++ * database starts empty, and nothing of that session is kept.
++ */
++object SealedRoom {
++    /**
++     * The key to seal the database [name] with, 32 bytes, a copy the caller wipes: waited for if `wait`, as an open
++     * must, or null at once if there is none now, and then nothing is written. Never asked to wait on the main thread.
++     */
++    @Volatile var keys: ((name: String, wait: Boolean) -> ByteArray?)? = null
++
++    private const val FORMAT = 1
++    private const val NONCE_BYTES = 12
++    private const val TAG_BITS = 128
++    private const val NULL = 0
++    private const val INTEGER = 1
++    private const val FLOAT = 2
++    private const val TEXT = 3
++    private const val BLOB = 4
++    private val magic = "encriox sealed room 1\n".toByteArray()
++    private val random = SecureRandom()
++    private val logger = Logger("SealedRoom")
++    private val writer = Executors.newSingleThreadExecutor { Thread(it, "SealedRoom").apply { isDaemon = true } }
++
++    // sqlite_sequence is dumped for AUTOINCREMENT's counters, but made by SQLite; android_metadata by Android.
++    private const val SCHEMA =
++        "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name != 'android_metadata' " +
++            "AND substr(name, 1, 7) != 'sqlite_' ORDER BY rowid"
++    private const val TABLES =
++        "SELECT name FROM sqlite_master WHERE type = 'table' AND name != 'android_metadata' " +
++            "AND (substr(name, 1, 7) != 'sqlite_' OR name = 'sqlite_sequence') ORDER BY name = 'sqlite_sequence', rowid"
++
++    internal class Store(
++        private val context: Context,
++        private val name: String,
++    ) : SupportSQLiteOpenHelper.Factory {
++        // Found when first read or written, off the main thread, where a component builds its database: finding the
++        // databases' directory reads the disk.
++        private val plain by lazy { context.getDatabasePath(name) }
++        private val sealed by lazy { AtomicFile(File(plain.path + ".sealed")) }
++        private val pending = AtomicBoolean(false)
++
++        // Set where the image does not open under the key: then it is never written over.
++        @Volatile private var refused = false
++
++        override fun create(configuration: SupportSQLiteOpenHelper.Configuration): SupportSQLiteOpenHelper {
++            val room = configuration.callback
++            val callback =
++                object : SupportSQLiteOpenHelper.Callback(room.version) {
++                    override fun onConfigure(db: SupportSQLiteDatabase) {
++                        // Before Android reads the version, which then has Room create or open it.
++                        restore(db, room)
++                        room.onConfigure(db)
++                    }
++
++                    override fun onCreate(db: SupportSQLiteDatabase) = room.onCreate(db)
++
++                    override fun onUpgrade(
++                        db: SupportSQLiteDatabase,
++                        oldVersion: Int,
++                        newVersion: Int,
++                    ) = room.onUpgrade(db, oldVersion, newVersion)
++
++                    override fun onDowngrade(
++                        db: SupportSQLiteDatabase,
++                        oldVersion: Int,
++                        newVersion: Int,
++                    ) = room.onDowngrade(db, oldVersion, newVersion)
++
++                    override fun onOpen(db: SupportSQLiteDatabase) = room.onOpen(db)
++                }
++            val inMemory = SupportSQLiteOpenHelper.Configuration.builder(context).name(null).callback(callback).build()
++            val helper = FrameworkSQLiteOpenHelperFactory().create(inMemory)
++            // Under the name Room asks for, which it opens the database by, though it is in memory.
++            return object : SupportSQLiteOpenHelper by helper {
++                override val databaseName = configuration.name
++            }
++        }
++
++        /** Opens [db] off the caller's thread, watches every table Room tracks, and seals what it then holds. */
++        fun watch(db: RoomDatabase) =
++            writer.execute {
++                val tables =
++                    try {
++                        db.openHelper.writableDatabase.query(TABLES).use { names(it) }
++                    } catch (e: RuntimeException) {
++                        logger.error("Not opened: $name", e)
++                        return@execute
++                    }
++                for (table in tables) {
++                    val observer =
++                        object : InvalidationTracker.Observer(arrayOf(table)) {
++                            override fun onInvalidated(tables: Set<String>) = schedule(db)
++                        }
++                    try {
++                        db.invalidationTracker.addObserver(observer)
++                    } catch (_: IllegalArgumentException) {
++                        // A table Room does not track, room_master_table among them: its rows go with the next image.
++                    }
++                }
++                // Waited for here, on this thread alone, so that a database read from the clear before the vault's
++                // key came is sealed, and deleted, without waiting for a change.
++                write(db, wait = true)
++            }
++
++        private fun schedule(db: RoomDatabase) {
++            if (pending.compareAndSet(false, true)) {
++                writer.execute {
++                    pending.set(false)
++                    write(db, wait = false)
++                }
++            }
++        }
++
++        private fun write(
++            db: RoomDatabase,
++            wait: Boolean,
++        ) {
++            if (refused) return
++            val key = keys?.invoke(name, wait)
++            if (key == null) {
++                logger.info("Not written, with no key to seal it: $name")
++                return
++            }
++            try {
++                val sqlite = db.openHelper.writableDatabase
++                sqlite.beginTransaction()
++                val image =
++                    try {
++                        dump(sqlite.version) { sqlite.query(it) }
++                    } finally {
++                        sqlite.endTransaction()
++                    }
++                val stored = seal(key, name, image)
++                image.fill(0)
++                val out = sealed.startWrite()
++                try {
++                    out.write(stored)
++                    sealed.finishWrite(out)
++                } catch (e: IOException) {
++                    sealed.failWrite(out)
++                    throw e
++                }
++                logger.info("Written $name: ${stored.size} bytes")
++                // Only once its image is sealed on disk is a database written in the clear deleted.
++                if (plain.exists() && SQLiteDatabase.deleteDatabase(plain)) logger.info("Deleted $name in the clear")
++            } catch (e: IOException) {
++                logger.error("Not written: $name", e)
++            } catch (e: RuntimeException) {
++                logger.error("Not written: $name", e)
++            } finally {
++                key.fill(0)
++            }
++        }
++
++        private fun restore(
++            db: SupportSQLiteDatabase,
++            room: SupportSQLiteOpenHelper.Callback,
++        ) {
++            var image: ByteArray? = null
++            val from = if (sealed.baseFile.exists()) "its image" else "the clear"
++            try {
++                image =
++                    when {
++                        sealed.baseFile.exists() -> opened() ?: return
++                        plain.exists() ->
++                            SQLiteDatabase.openDatabase(plain.path, null, SQLiteDatabase.OPEN_READWRITE).use { old ->
++                                dump(old.version) { old.rawQuery(it, null) }
++                            }
++                        else -> return
++                    }
++                // Migrated here, in the transaction that loads it: Android opens a database it migrated again,
++                // which in memory is empty, and would load and migrate it again without end.
++                db.beginTransaction()
++                try {
++                    val rows = load(db, image)
++                    val version = db.version
++                    logger.info("Restored $name from $from: ${image.size} bytes, $rows rows, version $version")
++                    when {
++                        version < room.version -> room.onUpgrade(db, version, room.version)
++                        version > room.version -> room.onDowngrade(db, version, room.version)
++                    }
++                    db.version = room.version
++                    db.setTransactionSuccessful()
++                } finally {
++                    db.endTransaction()
++                }
++            } catch (e: RuntimeException) {
++                // An image or a database in the clear that does not load: kept, and the database starts empty.
++                logger.error("Not restored, kept as it is: $name", e)
++                refused = true
++            } catch (e: IOException) {
++                logger.error("Not restored, kept as it is: $name", e)
++                refused = true
++            } finally {
++                image?.fill(0)
++            }
++        }
++
++        private fun opened(): ByteArray? {
++            val stored =
++                try {
++                    sealed.readFully()
++                } catch (e: IOException) {
++                    logger.error("Not read: $name", e)
++                    refused = true
++                    return null
++                }
++            val key = keys?.invoke(name, true)
++            if (key == null) {
++                refused = true
++                return null
++            }
++            return try {
++                open(key, name, stored)
++            } catch (_: GeneralSecurityException) {
++                logger.warn("Does not open under the key, kept as it is: $name")
++                refused = true
++                null
++            } finally {
++                key.fill(0)
++            }
++        }
++    }
++
++    /** The database's version, schema and every row, as [load] reads them. */
++    internal fun dump(
++        version: Int,
++        query: (String) -> Cursor,
++    ): ByteArray {
++        val bytes = ByteArrayOutputStream()
++        DataOutputStream(bytes).run {
++            writeInt(FORMAT)
++            writeInt(version)
++            query(SCHEMA).use { c ->
++                writeInt(c.count)
++                while (c.moveToNext()) {
++                    text(c.getString(0))
++                    text(c.getString(1))
++                    text(c.getString(2))
++                }
++            }
++            val tables = query(TABLES).use { names(it) }
++            writeInt(tables.size)
++            for (table in tables) {
++                text(table)
++                query("SELECT * FROM ${quote(table)}").use { c ->
++                    writeInt(c.columnCount)
++                    c.columnNames.forEach { text(it) }
++                    writeInt(c.count)
++                    while (c.moveToNext()) {
++                        for (i in 0 until c.columnCount) {
++                            when (c.getType(i)) {
++                                Cursor.FIELD_TYPE_NULL -> writeByte(NULL)
++                                Cursor.FIELD_TYPE_INTEGER -> writeByte(INTEGER).also { writeLong(c.getLong(i)) }
++                                Cursor.FIELD_TYPE_FLOAT -> writeByte(FLOAT).also { writeDouble(c.getDouble(i)) }
++                                Cursor.FIELD_TYPE_STRING -> writeByte(TEXT).also { text(c.getString(i)) }
++                                else -> writeByte(BLOB).also { blob(c.getBlob(i)) }
++                            }
++                        }
++                    }
++                }
++            }
++            flush()
++        }
++        return bytes.toByteArray()
++    }
++
++    /** Puts [image]'s schema, rows and version into [db], which is empty, in one transaction: how many rows. */
++    internal fun load(
++        db: SupportSQLiteDatabase,
++        image: ByteArray,
++    ): Int {
++        var count = 0
++        val input = DataInputStream(image.inputStream())
++        db.beginTransaction()
++        try {
++            input.run {
++                check(readInt() == FORMAT) { "not an image this reads" }
++                val version = readInt()
++                val schema = List(readInt()) { Triple(text(), text(), text()) }
++                // Tables before their rows, and indices, views and triggers after them.
++                schema.filter { it.first == "table" }.forEach { db.execSQL(it.third) }
++                repeat(readInt()) {
++                    val table = text()
++                    val columns = List(readInt()) { text() }
++                    val rows = readInt()
++                    if (table == "sqlite_sequence") db.execSQL("DELETE FROM sqlite_sequence")
++                    val insert =
++                        db.compileStatement(
++                            "INSERT INTO ${quote(table)} (${columns.joinToString { quote(it) }}) " +
++                                "VALUES (${columns.joinToString { "?" }})",
++                        )
++                    repeat(rows) {
++                        insert.clearBindings()
++                        for (i in 1..columns.size) {
++                            when (readByte().toInt()) {
++                                NULL -> insert.bindNull(i)
++                                INTEGER -> insert.bindLong(i, readLong())
++                                FLOAT -> insert.bindDouble(i, readDouble())
++                                TEXT -> insert.bindString(i, text())
++                                else -> insert.bindBlob(i, blob())
++                            }
++                        }
++                        insert.executeInsert()
++                    }
++                    count += rows
++                    insert.close()
++                }
++                schema.filter { it.first != "table" }.forEach { db.execSQL(it.third) }
++                db.version = version
++            }
++            db.setTransactionSuccessful()
++        } finally {
++            db.endTransaction()
++        }
++        return count
++    }
++
++    private fun names(c: Cursor) =
++        List(c.count) {
++            c.moveToNext()
++            c.getString(0)
++        }
++
++    private fun quote(name: String) = "\"" + name.replace("\"", "\"\"") + "\""
++
++    private fun DataOutputStream.text(s: String) = blob(s.toByteArray())
++
++    private fun DataOutputStream.blob(b: ByteArray) {
++        writeInt(b.size)
++        write(b)
++    }
++
++    private fun DataInputStream.text() = String(blob())
++
++    private fun DataInputStream.blob() = ByteArray(readInt()).also { readFully(it) }
++
++    // The header and the database's name are authenticated too, so that one database's image does not open as
++    // another's.
++    private fun aad(name: String) = magic + name.toByteArray()
++
++    internal fun seal(
++        key: ByteArray,
++        name: String,
++        plain: ByteArray,
++    ): ByteArray {
++        val nonce = ByteArray(NONCE_BYTES).also { random.nextBytes(it) }
++        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
++        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
++        cipher.updateAAD(aad(name))
++        return magic + nonce + cipher.doFinal(plain)
++    }
++
++    internal fun open(
++        key: ByteArray,
++        name: String,
++        stored: ByteArray,
++    ): ByteArray {
++        if (stored.size < magic.size + NONCE_BYTES + TAG_BITS / Byte.SIZE_BITS ||
++            !stored.copyOfRange(0, magic.size).contentEquals(magic)
++        ) {
++            throw GeneralSecurityException("not a sealed image")
++        }
++        val nonce = stored.copyOfRange(magic.size, magic.size + NONCE_BYTES)
++        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
++        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(TAG_BITS, nonce))
++        cipher.updateAAD(aad(name))
++        return cipher.doFinal(stored, magic.size + NONCE_BYTES, stored.size - magic.size - NONCE_BYTES)
++    }
++}
+diff --git a/mobile/android/android-components/components/support/utils/src/test/java/mozilla/components/support/utils/SealedRoomTest.kt b/mobile/android/android-components/components/support/utils/src/test/java/mozilla/components/support/utils/SealedRoomTest.kt
+new file mode 100644
+index 0000000000..c6c9e17758
+--- /dev/null
++++ b/mobile/android/android-components/components/support/utils/src/test/java/mozilla/components/support/utils/SealedRoomTest.kt
+@@ -0,0 +1,195 @@
++/* This Source Code Form is subject to the terms of the Mozilla Public
++ * License, v. 2.0. If a copy of the MPL was not distributed with this
++ * file, You can obtain one at http://mozilla.org/MPL/2.0/. */
++
++package mozilla.components.support.utils
++
++import android.database.sqlite.SQLiteDatabase
++import androidx.sqlite.db.SupportSQLiteDatabase
++import androidx.sqlite.db.SupportSQLiteOpenHelper
++import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
++import androidx.test.ext.junit.runners.AndroidJUnit4
++import java.io.File
++import java.security.GeneralSecurityException
++import mozilla.components.support.test.robolectric.testContext
++import org.junit.After
++import org.junit.Assert.assertArrayEquals
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++import org.junit.runner.RunWith
++
++@RunWith(AndroidJUnit4::class)
++class SealedRoomTest {
++    private val key = ByteArray(32) { it.toByte() }
++    private val other = ByteArray(32) { (it + 1).toByte() }
++    private var upgrades = 0
++
++    @After
++    fun tearDown() {
++        SealedRoom.keys = null
++    }
++
++    @Test
++    fun `an image opens under its key and its name alone`() {
++        val stored = SealedRoom.seal(key, "top_sites", "rows".toByteArray())
++        assertArrayEquals("rows".toByteArray(), SealedRoom.open(key, "top_sites", stored))
++        assertThrows { SealedRoom.open(other, "top_sites", stored) }
++        assertThrows { SealedRoom.open(key, "tab_collections", stored) }
++        assertThrows { SealedRoom.open(key, "top_sites", stored.copyOf(stored.size - 1)) }
++    }
++
++    @Test
++    fun `an image loads back its schema, rows, counters and version`() {
++        val source = memory(callback(3) { v3(it) })
++        source.execSQL("INSERT INTO sites (url, visits, score, icon) VALUES ('https://a.example/', 2, 0.5, x'00ff')")
++        source.execSQL("INSERT INTO sites (url) VALUES ('https://b.example/')")
++        source.execSQL("DELETE FROM sites WHERE url = 'https://b.example/'")
++        val image = SealedRoom.dump(source.version) { source.query(it) }
++
++        // Loaded before the version is read, so that the copy is not created again.
++        val copy = memory(callback(3) { error("created") }, configure = { SealedRoom.load(it, image) })
++        assertEquals(3, copy.version)
++        copy.query("SELECT url, visits, score, icon FROM sites").use { c ->
++            assertEquals(1, c.count)
++            c.moveToFirst()
++            assertEquals("https://a.example/", c.getString(0))
++            assertEquals(2L, c.getLong(1))
++            assertEquals(0.5, c.getDouble(2), 0.0)
++            assertArrayEquals(byteArrayOf(0, -1), c.getBlob(3))
++        }
++        // The deleted row's id is not handed out again, as AUTOINCREMENT promises.
++        copy.execSQL("INSERT INTO sites (url) VALUES ('https://c.example/')")
++        copy.query("SELECT max(id) FROM sites").use { c ->
++            c.moveToFirst()
++            assertEquals(3L, c.getLong(0))
++        }
++        copy.query("SELECT count(*) FROM sqlite_master WHERE name = 'sites_url'").use { c ->
++            c.moveToFirst()
++            assertEquals(1, c.getInt(0))
++        }
++        source.close()
++        copy.close()
++    }
++
++    @Test
++    fun `a database in the clear is read once, at an older version, and upgraded once`() {
++        val name = "sealed_room_test_plain"
++        val plain = testContext.getDatabasePath(name)
++        FrameworkSQLiteOpenHelperFactory()
++            .create(configuration(name, callback(2) { v2(it) }))
++            .writableDatabase
++            .apply {
++                execSQL("INSERT INTO sites (url) VALUES ('https://a.example/')")
++                close()
++            }
++        assertTrue(plain.exists())
++        SealedRoom.keys = { _, _ -> key.copyOf() }
++
++        val db = SealedRoom.Store(testContext, name).create(configuration(name, callback(3, upgrade = true) { v3(it) }))
++        val sqlite = db.writableDatabase
++        assertEquals(3, sqlite.version)
++        sqlite.query("SELECT url, icon FROM sites").use { c ->
++            assertEquals(1, c.count)
++            c.moveToFirst()
++            assertEquals("https://a.example/", c.getString(0))
++            assertTrue(c.isNull(1))
++        }
++        assertEquals(1, upgrades)
++        // Not written over or deleted until an image of it is sealed.
++        assertTrue(plain.exists())
++        db.close()
++        SQLiteDatabase.deleteDatabase(plain)
++    }
++
++    @Test
++    fun `a sealed image is restored, and one that does not open is kept and the database starts empty`() {
++        val name = "sealed_room_test_sealed"
++        val source = memory(callback(3) { v3(it) })
++        source.execSQL("INSERT INTO sites (url) VALUES ('https://a.example/')")
++        val stored = SealedRoom.seal(key, name, SealedRoom.dump(source.version) { source.query(it) })
++        val file = File(testContext.getDatabasePath(name).path + ".sealed")
++        file.parentFile!!.mkdirs()
++        file.writeBytes(stored)
++
++        SealedRoom.keys = { _, _ -> key.copyOf() }
++        SealedRoom.Store(testContext, name).create(configuration(name, callback(3) { v3(it) })).writableDatabase.run {
++            query("SELECT url FROM sites").use { c -> assertEquals(1, c.count) }
++            close()
++        }
++
++        SealedRoom.keys = { _, _ -> other.copyOf() }
++        SealedRoom.Store(testContext, name).create(configuration(name, callback(3) { v3(it) })).writableDatabase.run {
++            query("SELECT url FROM sites").use { c -> assertEquals(0, c.count) }
++            close()
++        }
++        assertArrayEquals(stored, file.readBytes())
++        assertFalse(testContext.getDatabasePath(name).exists())
++        file.delete()
++    }
++
++    private fun v2(db: SupportSQLiteDatabase) {
++        db.execSQL(
++            "CREATE TABLE sites (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, " +
++                "visits INTEGER NOT NULL DEFAULT 0, score REAL)",
++        )
++        db.execSQL("CREATE INDEX sites_url ON sites (url)")
++    }
++
++    private fun v3(db: SupportSQLiteDatabase) {
++        v2(db)
++        db.execSQL("ALTER TABLE sites ADD COLUMN icon BLOB")
++    }
++
++    private fun callback(
++        version: Int,
++        upgrade: Boolean = false,
++        create: (SupportSQLiteDatabase) -> Unit,
++    ) = object : SupportSQLiteOpenHelper.Callback(version) {
++        override fun onCreate(db: SupportSQLiteDatabase) = create(db)
++
++        override fun onUpgrade(
++            db: SupportSQLiteDatabase,
++            oldVersion: Int,
++            newVersion: Int,
++        ) {
++            check(upgrade && oldVersion == 2 && newVersion == 3)
++            upgrades++
++            db.execSQL("ALTER TABLE sites ADD COLUMN icon BLOB")
++        }
++    }
++
++    private fun configuration(
++        name: String?,
++        callback: SupportSQLiteOpenHelper.Callback,
++    ) = SupportSQLiteOpenHelper.Configuration.builder(testContext).name(name).callback(callback).build()
++
++    private fun memory(
++        callback: SupportSQLiteOpenHelper.Callback,
++        configure: (SupportSQLiteDatabase) -> Unit = {},
++    ): SupportSQLiteDatabase {
++        val wrapped =
++            object : SupportSQLiteOpenHelper.Callback(callback.version) {
++                override fun onConfigure(db: SupportSQLiteDatabase) = configure(db)
++
++                override fun onCreate(db: SupportSQLiteDatabase) = callback.onCreate(db)
++
++                override fun onUpgrade(
++                    db: SupportSQLiteDatabase,
++                    oldVersion: Int,
++                    newVersion: Int,
++                ) = callback.onUpgrade(db, oldVersion, newVersion)
++            }
++        return FrameworkSQLiteOpenHelperFactory().create(configuration(null, wrapped)).writableDatabase
++    }
++
++    private fun assertThrows(block: () -> Unit) {
++        try {
++            block()
++        } catch (_: GeneralSecurityException) {
++            return
++        }
++        throw AssertionError("opened")
++    }
++}
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
+index eefee04e17..628955cabc 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/FenixApplication.kt
+@@ -88,6 +88,7 @@ import mozilla.components.support.remotesettings.GlobalRemoteSettingsDependencyP
+ import mozilla.components.support.rusthttp.RustHttpConfig
+ import mozilla.components.support.utils.Browsers
+ import mozilla.components.support.utils.RunWhenReadyQueue
++import mozilla.components.support.utils.SealedRoom
+ import mozilla.components.support.utils.logElapsedTime
+ import mozilla.components.support.webextensions.WebExtensionSupport
+ import mozilla.telemetry.glean.Glean
+@@ -116,6 +117,7 @@ import org.mozilla.fenix.components.appstate.AppAction
+ import org.mozilla.fenix.components.initializeGlean
+ import org.mozilla.fenix.components.metrics.MozillaProductDetector
+ import org.mozilla.fenix.components.startMetricsIfEnabled
++import org.mozilla.fenix.encri.EncriDatabaseKeys
+ import org.mozilla.fenix.experiments.maybeFetchExperiments
+ import org.mozilla.fenix.ext.application
+ import org.mozilla.fenix.ext.components
+@@ -199,6 +201,9 @@ open class FenixApplication : Application(), Provider, ThemeProvider {
+     protected val ioDispatcher = Dispatchers.IO
+ 
+     override fun onCreate() {
++        // encriox (W17's decision 2): before any Room database of pages is built, each sealed with a key from the
++        // vault's.
++        SealedRoom.keys = EncriDatabaseKeys::room
+         super.onCreate()
+         initializeFenixProcess()
+     }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
+index 7970536be5..294eea0cc4 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriDatabaseKeys.kt
+@@ -38,6 +38,17 @@ object EncriDatabaseKeys {
+     fun tabs(wait: Boolean): ByteArray? =
+         if (wait) runBlocking { derive("tabs") } else EncriKey.current?.let { hmac(it, "tabs") }
+ 
++    /**
++     * A Room database's of Fenix's records of pages (W17's decision 2), for Android Components' SealedRoom: the pinned
++     * sites, the collections, the closed tabs, sites' permissions and the like, each under a label of its own. Waited
++     * for if [wait], as an open does, off the main thread; otherwise null while the vault's key is not held, and
++     * nothing is written.
++     */
++    fun room(
++        name: String,
++        wait: Boolean,
++    ): ByteArray? = if (wait) runBlocking { derive("room $name") } else EncriKey.current?.let { hmac(it, "room $name") }
++
+     private suspend fun derive(database: String): ByteArray {
+         val asked = SystemClock.elapsedRealtime()
+         val key = EncriKey.withKey { vaultKey -> hmac(vaultKey, database) }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt
+index 9f40ffa9bf..ee72da9b8d 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SecretSettingsFragment.kt
+@@ -333,7 +333,8 @@ class SecretSettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFra
+         }
+ 
+         requirePreference<SwitchPreferenceCompat>(R.string.pref_key_enable_listen_to_page).apply {
+-            isVisible = Config.channel.isNightlyOrDebug || Config.channel.isBeta
++            // encriox (W17's decision 2): off for good (Settings.listenToPageFeatureFlagEnabled).
++            isVisible = false
+             isChecked = settings.listenToPageFeatureFlagEnabled
+             onPreferenceChangeListener = SharedPreferenceUpdater()
+         }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+index 9716a0850b..a18a25e3c9 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/utils/Settings.kt
+@@ -2899,7 +2899,9 @@ class Settings(
+     var listenToPageFeatureFlagEnabled by
+         booleanPreference(
+             key = appContext.getPreferenceKey(R.string.pref_key_enable_listen_to_page),
+-            default = { FxNimbus.features.listenToPage.value().enabled },
++            // encriox (W17's decision 2): off in every channel, as it writes a page's text, spoken, to the cache in
++            // the clear, and hands it to the system's speech engine.
++            default = { false },
+         )
+ 
+     /** Nimbus controlled feature flag that indicates if the weekly privacy notification feature should be enabled. */
+-- 
+2.47.3
+

@@ -62,6 +62,11 @@ for _ in $(seq 60); do
 done
 # A store the page did not reach holds no marker, and the check would find nothing for want of anything written.
 [ "$reported" -ge 8 ] || fail "the page reported $reported of its 8 stores"
+# A tab closed, for the list of recently closed tabs: one another app opened, which Back closes.
+$adb shell am start -a android.intent.action.VIEW -d "'http://127.0.0.1:$port/?run=$marker&closed=1'" "$package" >/dev/null
+sleep 8
+$adb shell input keyevent KEYCODE_BACK
+sleep 2
 $adb shell input keyevent KEYCODE_HOME
 sleep "${SETTLE:-60}"
 
@@ -99,7 +104,10 @@ echo "== images and Fenix's databases on disk"
 for d in no_backup/mozac_browser_thumbnails no_backup/mozac_browser_icons; do
     echo "  $d: $(find "$work/data/$d" -type f ! -name 'journal*' 2>/dev/null | wc -l) files"
 done
-for db in recently_closed_tabs tab_collections tab_groups top_sites manifests mozac_downloads_database; do
+for db in recently_closed_tabs tab_collections tab_groups top_sites manifests site_permissions_database \
+    login_exceptions mozac_protection_dashboard_database crashes mozac_downloads_database; do
     [ ! -e "$work/data/databases/$db" ] || echo "  databases/$db: $(wc -c < "$work/data/databases/$db") bytes"
+    [ ! -e "$work/data/databases/$db.sealed" ] ||
+        echo "  databases/$db.sealed: $(wc -c < "$work/data/databases/$db.sealed") bytes"
 done
 exit $status
