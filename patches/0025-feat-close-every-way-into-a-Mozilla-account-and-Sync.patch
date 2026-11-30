@@ -1,0 +1,441 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 05:01:27 +0000
+Subject: [PATCH] feat: close every way into a Mozilla account, and Sync with
+ it
+
+Firefox accounts and Sync off (encriox W17's decision 3, W33): the
+sign-in's screen, where every way into a sign-in comes, says "encriox
+signs in to no Mozilla account." and closes before it is drawn; and the
+ways themselves are gone: Settings' sign-in, Firefox Labs, Remote
+improvements, Rate on Google Play and the secret menu's Sync Debug, and
+so Settings' search's; the menus' account and Mozilla's VPN; the tabs
+tray's synced tabs; the share sheets' devices, Fenix's own and Android
+14's; the onboarding's card asking to sign in; and the rows of
+Autofill, the passwords and the bookmarks offering to sign in to sync.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../mozilla/fenix/bookmarks/BookmarksScreen.kt  |  3 ++-
+ .../fenix/components/SettingsSearchProviders.kt |  2 +-
+ .../fenix/components/menu/compose/MainMenu.kt   | 13 ++++---------
+ .../configuration/BrowserMenuConfiguration.kt   |  8 ++------
+ .../menu/configuration/HomeMenuConfiguration.kt |  8 ++------
+ .../components/share/ShareSheetLauncher.kt      |  4 ++++
+ .../fenix/onboarding/view/OnboardingMapper.kt   |  2 ++
+ .../mozilla/fenix/settings/SettingsFragment.kt  |  9 +++++----
+ .../fenix/settings/SyncPreferenceView.kt        |  2 ++
+ .../fenix/settings/account/AccountUiView.kt     |  3 ++-
+ .../settings/account/TurnOnSyncFragment.kt      | 16 ++++++----------
+ .../autofill/AutofillSettingFragment.kt         |  4 ++--
+ .../autofill/ui/AutofillSettingsScreen.kt       | 12 ++----------
+ .../org/mozilla/fenix/share/ShareFragment.kt    |  2 ++
+ .../mozilla/fenix/tabstray/redux/state/Page.kt  |  2 +-
+ .../fenix/tabstray/ui/banner/TabsTrayBanner.kt  | 17 ++---------------
+ .../app/src/main/res/values/static_strings.xml  |  2 ++
+ .../fenix/app/src/main/res/xml/preferences.xml  |  5 ++++-
+ 18 files changed, 47 insertions(+), 67 deletions(-)
+
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/bookmarks/BookmarksScreen.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/bookmarks/BookmarksScreen.kt
+index c7a9683ae0..d44fda11c6 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/bookmarks/BookmarksScreen.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/bookmarks/BookmarksScreen.kt
+@@ -1040,7 +1040,8 @@ private fun EmptyList(
+                 is EmptyListState.NotAuthenticated ->
+                     RootEmptyContent(
+                         dispatcher,
+-                        showSignIn = true,
++                        // encriox (W17's decision 3): no Mozilla account to sign in to.
++                        showSignIn = false,
+                     )
+                 EmptyListState.Authenticated ->
+                     RootEmptyContent(
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
+index 15298f02ed..546439ac48 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/SettingsSearchProviders.kt
+@@ -32,7 +32,7 @@ internal fun settingsSearchProviders(
+         DataChoicesSearchProvider,
+         AIControlsSearchProvider,
+         PageSummariesSettingsSearchProvider(summarizationFeatureConfiguration),
+-        FirefoxLabsSettingsSearchProvider(),
++        // encriox (W33): Firefox Labs is not shown, so it is not found.
+         ToolbarShortcutSettingsSearchProvider,
+         GoogleLensSettingsSearchProvider,
+     )
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/compose/MainMenu.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/compose/MainMenu.kt
+index 7c21920b70..7b486b5f9a 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/compose/MainMenu.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/compose/MainMenu.kt
+@@ -128,8 +128,9 @@ import org.mozilla.fenix.theme.FirefoxTheme
+ @Composable
+ fun MainMenu(
+     accessPoint: MenuAccessPoint,
+-    account: Account?,
+-    accountState: AccountState,
++    // encriox (W17's decision 3): kept for Fenix's callers, with no account shown.
++    @Suppress("UNUSED_PARAMETER") account: Account?,
++    @Suppress("UNUSED_PARAMETER") accountState: AccountState,
+     showQuitMenu: Boolean,
+     isBottomToolbar: Boolean,
+     isExpandedToolbarEnabled: Boolean,
+@@ -154,7 +155,7 @@ fun MainMenu(
+     ipProtectionMenuState: IPProtectionMenuState,
+     onMoreMenuClick: () -> Unit,
+     onCustomizeReaderViewMenuClick: () -> Unit,
+-    onMozillaAccountButtonClick: () -> Unit,
++    @Suppress("UNUSED_PARAMETER") onMozillaAccountButtonClick: () -> Unit,
+     onSettingsButtonClick: () -> Unit,
+     onCustomizeHomepageButtonClick: () -> Unit,
+     onBookmarkPageMenuClick: () -> Unit,
+@@ -322,12 +323,6 @@ fun MainMenu(
+         )
+ 
+         MenuGroup {
+-            MozillaAccountMenuItem(
+-                account = account,
+-                accountState = accountState,
+-                onClick = onMozillaAccountButtonClick,
+-            )
+-
+             if (accessPoint == MenuAccessPoint.Home) {
+                 MenuItem(
+                     label = stringResource(id = R.string.browser_menu_customize_homepage),
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/BrowserMenuConfiguration.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/BrowserMenuConfiguration.kt
+index fa2f389c76..849d9a2285 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/BrowserMenuConfiguration.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/BrowserMenuConfiguration.kt
+@@ -121,11 +121,7 @@ object BrowserMenuConfiguration {
+                     presentationMode = Row,
+                     items = listOf(CustomizeReaderView),
+                 ),
+-                MenuSectionConfiguration(
+-                    id = GROUP_2_ID,
+-                    presentationMode = Row,
+-                    items = listOf(IPProtection),
+-                ),
++                // encriox (W17's decision 3): no Mozilla VPN, nor Mozilla account, in its menu.
+                 MenuSectionConfiguration(
+                     id = GROUP_3_ID,
+                     presentationMode = Row,
+@@ -159,7 +155,7 @@ object BrowserMenuConfiguration {
+                 MenuSectionConfiguration(
+                     id = GROUP_5_ID,
+                     presentationMode = Row,
+-                    items = listOf(MozillaAccount, Settings),
++                    items = listOf(Settings),
+                 ),
+                 MenuSectionConfiguration(
+                     id = GROUP_6_ID,
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/HomeMenuConfiguration.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/HomeMenuConfiguration.kt
+index 348afda923..59534a4d7b 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/HomeMenuConfiguration.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/menu/configuration/HomeMenuConfiguration.kt
+@@ -36,11 +36,7 @@ object HomeMenuConfiguration {
+                 presentationMode = Row,
+                 items = listOf(DefaultBrowserBanner),
+             ),
+-            MenuSectionConfiguration(
+-                id = GROUP_2_ID,
+-                presentationMode = Row,
+-                items = listOf(IPProtection),
+-            ),
++            // encriox (W17's decision 3): no Mozilla VPN, nor Mozilla account, in its menu.
+             MenuSectionConfiguration(
+                 id = GROUP_3_ID,
+                 presentationMode = Row,
+@@ -54,7 +50,7 @@ object HomeMenuConfiguration {
+             MenuSectionConfiguration(
+                 id = GROUP_5_ID,
+                 presentationMode = Row,
+-                items = listOf(MozillaAccount, CustomizeHomepage, Settings),
++                items = listOf(CustomizeHomepage, Settings),
+             ),
+             MenuSectionConfiguration(
+                 id = GROUP_6_ID,
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/share/ShareSheetLauncher.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/share/ShareSheetLauncher.kt
+index 23317d7044..ce1ee22e79 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/share/ShareSheetLauncher.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/components/share/ShareSheetLauncher.kt
+@@ -226,6 +226,8 @@ class DefaultShareSheetLauncher(
+                     subject = shareSubject,
+                     actions =
+                         chooserActions
++                            // encriox (W17's decision 3): no Mozilla account, so no device to send to.
++                            .filter { it != ShareSheetChooserAction.SEND_TO_DEVICES }
+                             .mapNotNull {
+                                 it.toChooserAction(
+                                     applicationContext = applicationContext,
+@@ -299,6 +301,8 @@ class DefaultShareSheetLauncher(
+                     subject = shareSubject,
+                     actions =
+                         chooserActions
++                            // encriox (W17's decision 3): no Mozilla account, so no device to send to.
++                            .filter { it != ShareSheetChooserAction.SEND_TO_DEVICES }
+                             .mapNotNull {
+                                 it.toChooserAction(
+                                     applicationContext = applicationContext,
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt
+index 6cdf6939ec..169db38f7d 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt
+@@ -77,6 +77,8 @@ private fun OnboardingCardData.shouldDisplayCard(
+ private fun OnboardingCardData.isCardEnabled(showDefaultBrowserPage: Boolean): Boolean =
+     when (cardType) {
+         OnboardingCardType.DEFAULT_BROWSER -> enabled && showDefaultBrowserPage
++        // encriox (W17's decision 3): no Mozilla account to sign in to.
++        OnboardingCardType.SYNC_SIGN_IN -> false
+         else -> enabled
+     }
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+index 27584e3094..78f2644ea8 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SettingsFragment.kt
+@@ -646,8 +646,8 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+                 showSecretDebugMenuThisSession
+             findPreference<Preference>(getPreferenceKey(R.string.pref_key_debug_settings))?.isVisible =
+                 showSecretDebugMenuThisSession
+-            findPreference<Preference>(getPreferenceKey(R.string.pref_key_sync_debug))?.isVisible =
+-                showSecretDebugMenuThisSession
++            // encriox (W17's decision 3): its screen signs in to a Mozilla account itself.
++            findPreference<Preference>(getPreferenceKey(R.string.pref_key_sync_debug))?.isVisible = false
+             preferenceStartProfiler?.isVisible =
+                 showSecretDebugMenuThisSession && (components.core.engine.profiler?.isProfilerActive() != null)
+         }
+@@ -911,9 +911,10 @@ class SettingsFragment : PreferenceFragmentCompat(), SystemInsetsPaddedFragment
+     }
+ 
+     @VisibleForTesting
+-    internal fun setupIPProtectionPreferences(ipProtectionStore: IPProtectionStore) {
++    internal fun setupIPProtectionPreferences(@Suppress("UNUSED_PARAMETER") ipProtectionStore: IPProtectionStore) {
+         findPreference<IPProtectionPreference>(getPreferenceKey(R.string.pref_key_ip_protection_settings))?.apply {
+-            isVisible = ipProtectionStore.state.isEligible
++            // encriox (W17's decision 3): Mozilla's VPN, which needs a Mozilla account, is off.
++            isVisible = false
+             showBetaBadge = FxNimbus.features.ipProtection.value().showBetaBadge
+         }
+     }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SyncPreferenceView.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SyncPreferenceView.kt
+index 659929e2f3..ac9d62fb0a 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SyncPreferenceView.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SyncPreferenceView.kt
+@@ -98,6 +98,8 @@ class SyncPreferenceView(
+             isSwitchWidgetVisible = false
+ 
+             title = loggedOffTitle
++            // encriox (W17's decision 3): signed out for good, so no row offering to sign in to sync.
++            isVisible = false
+ 
+             setOnPreferenceChangeListener { _, _ ->
+                 onSyncSignInClicked()
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/account/AccountUiView.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/account/AccountUiView.kt
+index 77c4c2c5b9..fa08ee76ec 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/account/AccountUiView.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/account/AccountUiView.kt
+@@ -66,7 +66,8 @@ class AccountUiView(
+ 
+             // Signed-out.
+         } else {
+-            preferenceSignIn.isVisible = true
++            // encriox (W17's decision 3): no Mozilla account to sign in to.
++            preferenceSignIn.isVisible = false
+             preferenceFirefoxAccount.isVisible = false
+             preferenceFirefoxAccountAuthError.isVisible = false
+             accountPreferenceCategory.isVisible = false
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/account/TurnOnSyncFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/account/TurnOnSyncFragment.kt
+index 291fb9ff86..5bc3ed9777 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/account/TurnOnSyncFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/account/TurnOnSyncFragment.kt
+@@ -9,6 +9,7 @@ import android.os.Bundle
+ import android.view.LayoutInflater
+ import android.view.View
+ import android.view.ViewGroup
++import android.widget.Toast
+ import androidx.core.text.HtmlCompat
+ import androidx.fragment.app.Fragment
+ import androidx.navigation.findNavController
+@@ -90,16 +91,11 @@ class TurnOnSyncFragment : Fragment(), AccountObserver, SystemInsetsPaddedFragme
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+-        requireComponents.backgroundServices.accountManager.register(this, owner = this)
+-        SyncAuth.opened.record(NoExtras())
+-
+-        // App can be installed on devices with no camera modules. Like Android TV boxes.
+-        // Let's skip presenting the option to sign in by scanning a qr code in this case
+-        // and default to login with email and password.
+-        shouldLoginJustWithEmail = !requireContext().hasCamera()
+-        if (shouldLoginJustWithEmail) {
+-            navigateToPairWithEmail()
+-        }
++        // encriox (W17's decision 3): no Mozilla account is signed in to, by any of the ways that come here. With no
++        // view, and gone at its first resume.
++        Toast.makeText(requireContext(), R.string.encriox_no_account, Toast.LENGTH_LONG).show()
++        shouldLoginJustWithEmail = true
++        pairWithEmailStarted = true
+     }
+ 
+     override fun onDestroy() {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/autofill/AutofillSettingFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/autofill/AutofillSettingFragment.kt
+index 7acca4ad5b..f919c1b541 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/autofill/AutofillSettingFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/autofill/AutofillSettingFragment.kt
+@@ -308,9 +308,9 @@ class AutofillSettingFragment : BiometricPromptPreferenceFragment(), SystemInset
+     ) {
+         val manageAddressesPreference = requirePreference<Preference>(R.string.pref_key_addresses_manage_addresses)
+ 
+-        // show address sync preference if address sync is enabled
++        // encriox (W17's decision 3): signed out for good, so no row offering to sign in to sync them.
+         val addressSyncPreference = requirePreference<Preference>(R.string.pref_key_addresses_sync_cards_across_devices)
+-        addressSyncPreference.isVisible = requireComponents.settings.isAddressSyncEnabled
++        addressSyncPreference.isVisible = false
+ 
+         if (hasAddresses) {
+             manageAddressesPreference.icon = null
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/autofill/ui/AutofillSettingsScreen.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/autofill/ui/AutofillSettingsScreen.kt
+index dced1dc908..d8825421f7 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/autofill/ui/AutofillSettingsScreen.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/autofill/ui/AutofillSettingsScreen.kt
+@@ -161,12 +161,8 @@ private fun AutofillSettingsAddressSection(
+             ) {
+                 store.dispatch(UpdateAddressesSyncStatus(!state.syncAddresses))
+             }
+-        } else {
+-            TextListItem(
+-                label = stringResource(id = R.string.preferences_addresses_sync_addresses_across_devices),
+-                onClick = { store.dispatch(SyncAddressesAcrossDevicesClicked) },
+-            )
+         }
++        // encriox (W17's decision 3): signed out for good, so no row offering to sign in to sync them.
+     }
+ 
+     Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static200))
+@@ -220,12 +216,8 @@ private fun AutofillSettingsCreditCardSection(store: AutofillSettingsStore) {
+         ) {
+             store.dispatch(UpdateCreditCardsSyncStatus(!state.syncCreditCards))
+         }
+-    } else {
+-        TextListItem(
+-            label = stringResource(id = R.string.preferences_credit_cards_sync_cards_across_devices),
+-            onClick = { store.dispatch(SyncCardsAcrossDevicesClicked) },
+-        )
+     }
++    // encriox (W17's decision 3): signed out for good, so no row offering to sign in to sync them.
+ 
+     Spacer(modifier = Modifier.height(FirefoxTheme.layout.space.static100))
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/share/ShareFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/share/ShareFragment.kt
+index 04d4f6e2d9..7ea9c55a5a 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/share/ShareFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/share/ShareFragment.kt
+@@ -126,6 +126,8 @@ class ShareFragment : AppCompatDialogFragment() {
+ 
+         binding.shareWrapper.setOnClickListener { shareInteractor.onShareClosed() }
+         shareToAccountDevicesView = ShareToAccountDevicesView(binding.devicesShareLayout, shareInteractor)
++        // encriox (W17's decision 3): no Mozilla account, so no device to send to.
++        binding.devicesShareGroup.visibility = View.GONE
+ 
+         if (args.showPage) {
+             // Show the previous fragment underneath the share background scrim
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/redux/state/Page.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/redux/state/Page.kt
+index 500ba6b8f5..b1357bd426 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/redux/state/Page.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/redux/state/Page.kt
+@@ -30,7 +30,7 @@ enum class Page {
+                 PrivateTabs,
+                 NormalTabs,
+                 TabGroups.takeIf { shouldShowTabGroupsPage },
+-                SyncedTabs,
++                // encriox (W17's decision 3): no Mozilla account, so no synced tabs.
+             )
+ 
+         /**
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/ui/banner/TabsTrayBanner.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/ui/banner/TabsTrayBanner.kt
+index 6a8b6da84e..b06d9a868d 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/ui/banner/TabsTrayBanner.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/tabstray/ui/banner/TabsTrayBanner.kt
+@@ -291,7 +291,8 @@ private fun TabPageBannerTabs(
+     shouldShowTabGroupsPage: Boolean,
+     tabGroupCount: Int,
+     shouldShowTabGroupBadge: Boolean,
+-    syncedTabCount: Int,
++    // encriox (W17's decision 3): no synced tabs' page to count them on.
++    @Suppress("UNUSED_PARAMETER") syncedTabCount: Int,
+     hasTabDataLoaded: Boolean,
+     onTabPageIndicatorClicked: (Page) -> Unit,
+ ) {
+@@ -311,11 +312,6 @@ private fun TabPageBannerTabs(
+             count = tabGroupCount,
+             tabGroupCount,
+         )
+-    val syncedTabDescription =
+-        stringResource(
+-            id = R.string.tabs_header_synced_tabs_counter_title,
+-            syncedTabCount.toString(),
+-        )
+ 
+     BannerTab(
+         selected = selectedPage == Page.PrivateTabs,
+@@ -352,15 +348,6 @@ private fun TabPageBannerTabs(
+             )
+         }
+     }
+-
+-    BannerTab(
+-        selected = selectedPage == Page.SyncedTabs,
+-        testTag = TabsTrayTestTag.SYNCED_TABS_PAGE_BUTTON,
+-        contentDescription = syncedTabDescription,
+-        onClick = { onTabPageIndicatorClicked(Page.SyncedTabs) },
+-    ) {
+-        Icon(painterResource(iconsR.drawable.mozac_ic_sync_tabs_24), null)
+-    }
+ }
+ 
+ @Composable
+diff --git a/mobile/android/fenix/app/src/main/res/values/static_strings.xml b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+index 6a1c3bbd43..5d7711d003 100644
+--- a/mobile/android/fenix/app/src/main/res/values/static_strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+@@ -27,6 +27,8 @@
+     <string name="encriox_about_firefox" translatable="false" tools:ignore="BrandUsage">Firefox: %1$s (%2$s, %3$s)</string>
+     <!-- encriox W18: where the About screen says encriox's source is, as MPL-2.0 asks. %1$s is encriox's commit. -->
+     <string name="encriox_about_source" translatable="false">Source: github.com/syshlted/encriox, %1$s</string>
++    <!-- encriox W17's decision 3: what the sign-in's screen says, which closes at once. -->
++    <string name="encriox_no_account" translatable="false" tools:ignore="BrandUsage">encriox signs in to no Mozilla account.</string>
+ 
+     <!-- App preference label for keeping the debug menu (secret settings, secret debug info, nimbus experiments, etc.) permanently revealed -->
+     <string name="preferences_persistent_debug_menu" translatable="false">Keep Debug Menu revealed</string>
+diff --git a/mobile/android/fenix/app/src/main/res/xml/preferences.xml b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+index 78e2c51e3c..712b30472d 100644
+--- a/mobile/android/fenix/app/src/main/res/xml/preferences.xml
++++ b/mobile/android/fenix/app/src/main/res/xml/preferences.xml
+@@ -210,6 +210,7 @@
+         <androidx.preference.Preference
+             android:key="@string/pref_key_firefox_labs"
+             app:iconSpaceReserved="false"
++            app:isPreferenceVisible="false"
+             android:title="@string/firefox_labs_title" />
+ 
+         <androidx.preference.SwitchPreferenceCompat
+@@ -221,7 +222,8 @@
+         <androidx.preference.Preference
+             android:key="@string/pref_key_remote_improvements"
+             android:title="@string/preferences_remote_improvements"
+-            app:iconSpaceReserved="false" />
++            app:iconSpaceReserved="false"
++            app:isPreferenceVisible="false" />
+ 
+         <androidx.preference.SwitchPreferenceCompat
+             android:key="@string/pref_key_remote_debugging"
+@@ -248,6 +250,7 @@
+         <androidx.preference.Preference
+             android:key="@string/pref_key_rate"
+             app:iconSpaceReserved="false"
++            app:isPreferenceVisible="false"
+             android:title="@string/preferences_rate" />
+ 
+         <androidx.preference.Preference
+-- 
+2.47.3
+
