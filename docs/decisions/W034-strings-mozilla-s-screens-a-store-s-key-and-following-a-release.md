@@ -6,7 +6,7 @@ the script that follows each release, what else reaches Mozilla, changing a seal
 drafts; then the series on Firefox 162.0b3 ("Let's build against the new version as well. How difficult is it to fold
 upstream updates into encriox? Can it be scripted?"). On the G6 alone. Committed 2026-11-30, with W32's and W33's,
 once the key was at hand ("gpg key is unlocked if you need to sign the commits."). **Flagged for veto on twelve points**
-(below).*
+(below), **7, 11 and 12 confirmed 2026-12-06**.*
 
 #### What was built
 
@@ -142,13 +142,18 @@ None is Mozilla's, so no branch is drafted for them.
 5. **A translation that writes Firefox otherwise falls back to English** for those strings, 22 of 428.
 6. **The onboarding has no terms or privacy notice**, Mozilla's being gone and encriox having none of its own yet.
 7. **Data collection is gone**: telemetry cannot be turned on, as nothing would reach Mozilla anyway (W32).
+   **Confirmed 2026-12-06** ("Leave telemetry disabled."): the user wants no analytics from encriox, Google Play's
+   counts of installs aside.
 8. **The About screen links nowhere for support or privacy**, Mozilla's pages gone, encriox's not yet written.
 9. **Report broken site is gone**, webcompat.com being a third party at the user's word.
 10. **AI controls stays**, the switches being local; **Google Lens stays as Fenix has it**, on in the debug build
     alone, sending an image to Google at the user's word.
 11. **about:support names the app Fennec**, the build's base name, which changing may move the profile; untouched.
+    **Confirmed 2026-12-06** ("Leave it as 'fennec' because that's how it should report its compatibility.").
 12. **`follow` needs the signing key at hand**, as the checkout's commits are signed: whether those commits, which
-    never leave the machine as commits, need it is the user's to say. Until then it runs by hand.
+    never leave the machine as commits, need it is the user's to say. Until then it runs by hand. **Confirmed
+    2026-12-06**: every commit is signed, in any repository, published or not ("I want to sign all commits, even if
+    the repositories are internal-only or not."), so `follow` runs by hand, with the key unlocked.
 
 #### Owed
 

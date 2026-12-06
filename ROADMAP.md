@@ -210,7 +210,7 @@ sources are there, and are not repeated here:
    - **The checks**, from the spikes' ~~`check-plaintext`~~ **`scripts/check-plaintext`, and `check-servers`, 2026-11-27
      (W32)**, **and `check-rekey` (W34)**, `check-lockstore`, `check-unlock` and `check-stopped`, run by ~~the
      script that follows each Firefox release (W9), M~~ **`scripts/follow`, written 2026-11-29 (W34), which runs by
-     hand until the user says whether the checkout's commits need the signing key (W34, flag 12)**. The spikes'
+     hand, with the signing key unlocked, as every commit is signed (W34, flag 12, confirmed 2026-12-06)**. The spikes'
      drive their gate, which W30 kept out of encriox: a harness of encriox's own in its debug build, or checks that
      drive its screens, is the user's to say (W33).
    - **The key and the registry**: ~~the user makes encriox's key on the key machine with encri's kit (encri D141)~~
