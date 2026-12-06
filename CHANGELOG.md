@@ -4,6 +4,15 @@ What happened, newest first. Why is in `docs/decisions/`, and what is next is in
 
 ## Unreleased
 
+### A lease of its own, on encri-api's contract version 4 (2026-12-06)
+
+encriox is built against encri-api `eea56ac`, contract version 4, where each app unlocks the vault for itself and
+holds a lease (W35). The browser reads its key once, so it renews its lease while it holds the key, and closes as at
+a lock when encri ends it, 12 hours after the unlock at the latest; its notification's *Lock* ends its own lease, not
+every app's. encri's screens are asked for only of an encri the client trusts. `scripts/check-lease` checks it on a
+phone, not yet run: the G6's vault needs its owner's unlock. The checks start the browser's own entry, where
+`monkey` could start LeakCanary's.
+
 ### Firefox's strings, Mozilla's screens, a store's key changed, and following a release (2026-11-29)
 
 The series grew to twenty-eight patches (W34). The strings that name Firefox as the app say encriox, in every

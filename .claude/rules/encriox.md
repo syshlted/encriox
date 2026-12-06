@@ -21,10 +21,11 @@ committed on a branch of its own, `encriox`; and `scripts/build` compiles it wit
 application-services' megazord from the checkout, then Fenix against them, debug or encriox's own release type, with
 encri-api's client from source (W26, W30). `config/encri-api.pin` names the encri-api commit it is built against, and
 `scripts/ci/encri-api` puts a checkout there or says whether it is, as the companions' does. `scripts/check-plaintext`,
-`scripts/check-servers` and `scripts/check-rekey` are encriox's own checks, on a phone, of a debuggable build (W32,
-W34), and `scripts/build test` runs the series' unit tests. `scripts/follow` follows each Firefox release: the series
-rebased onto the newest tag, which `firefox-release` then names, written out, built and tested, stopping at the first
-thing it cannot do, and taken up again there (W9, W34); `scripts/test-follow` tests it. `LICENSE` is here too.
+`scripts/check-servers`, `scripts/check-rekey` and `scripts/check-lease` are encriox's own checks, on a phone, of a
+debuggable build (W32, W34, W35), and `scripts/build test` runs the series' unit tests. `scripts/follow` follows each
+Firefox release: the series rebased onto the newest tag, which `firefox-release` then names, written out, built and
+tested, stopping at the first thing it cannot do, and taken up again there (W9, W34); `scripts/test-follow` tests it.
+`LICENSE` is here too.
 This brief is level 1; full records are in `docs/decisions/`.
 
 ## What the series holds
@@ -47,7 +48,7 @@ prefs, the spikes' patches that are encriox's, rewritten without the gate, its n
 | 0011 | Lockstore's other switches, a private tab's media in memory, no login offered from a private tab | stage 2's config |
 | 0012 | the embedder's secret for the profile's keys, every store following it, Lockstore's log truncated | stage 2's 0005, 0007, 0009 (W14) |
 | 0013 | encri-api's client from source into Fenix; minSdk 27 | stage 1's 0001, stage 2's 0003 |
-| 0014 | `.encriox.key` in the vault, the unlock at start, Gecko's secret, the close at a lock, the foreground service, stopped where Android starts it again (W33) | stage 1's 0010, 0016; stage 2's 0006, 0010, 0012; stage 3's 0019 |
+| 0014 | `.encriox.key` in the vault, the unlock at start, Gecko's secret, the close at a lock, the foreground service, stopped where Android starts it again (W33), the lease renewed while it holds the keys (W35) | stage 1's 0010, 0016; stage 2's 0006, 0010, 0012; stage 3's 0019 |
 | 0015 | the logins' and the cards' keys sealed with encriox's key, and the stores' wait on themselves fixed | stage 1's 0015, 0017 to 0019 |
 | 0016 | places', the logins' and autofill's database keys, and the prompt at start | stage 3's 0004, 0013 to 0017 |
 | 0017 | downloads into the vault, whole or not at all | stage 1's 0003, 0008, 0020 |
@@ -159,6 +160,8 @@ never kills. **What is still Fenix's**: its icons and wordmark (`ROADMAP.md`, it
   and four files of 0020 to 0028's, about 15 minutes; built against encri-api on AGP 9.5.1, Fenix's, the bindings as
   merged, obfsvfs's 28 tests and the series' 248 passing, and `check-plaintext`, `check-rekey` and the screens on the
   G6.
+- **The series at encri-api `eea56ac`, contract version 4** (W35): every prefix from 0013 built, and 226 unit
+  tests passed with 4 skipped, the first count on 161.0. `check-lease` is not yet run on a phone.
 
 ## Decisions
 
@@ -176,9 +179,10 @@ never kills. **What is still Fenix's**: its icons and wordmark (`ROADMAP.md`, it
 | W32 | Patches 0020 to 0023: About and the version, a refused key, Mozilla's services off, records of pages; two checks |
 | W33 | Patches 0024 and 0025: Room's databases sealed whole, no Mozilla account; 0014's service stopped after a crash |
 | W34 | Patches 0026 to 0028: Firefox's strings, Mozilla's screens, a store's key changed; `follow`; the rebase measured |
+| W35 | Contract version 4: 0014 renews the browser's lease while it holds the keys; `check-lease` |
 
 ## Open here
 
 - The rest of `ROADMAP.md`'s item 6: `check-servers` on a phone with network, the other checks, which need a harness
   or the screens (W33), `follow` run unattended (W34, flag 12), the icons, and the first usable build, signed.
-- W26's, W30's, W32's, W33's and W34's flags.
+- W26's, W30's, W32's, W33's, W34's and W35's flags.
