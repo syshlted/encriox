@@ -12,4 +12,4 @@
 #
 # Bump it in the commit that needs the newer encri-api, and push encri-api first.
 repository=https://github.com/syshlted/encri-api.git
-commit=4020f8b1f348044435b4e2df7920e65655079734
+commit=eea56ac5057c3236e6e380daa12dfbe0c97f69f8

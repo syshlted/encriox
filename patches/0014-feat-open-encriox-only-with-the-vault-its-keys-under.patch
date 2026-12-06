@@ -9,7 +9,7 @@ hidden document .encriox.key at the top of the folder the vault allows
 it (encriox W6, W10): read once the vault is open, or made there and
 read back before it is used, never written over, and refused if it is
 the wrong length, there are two of the name, or it does not read back.
-It holds it in memory alone until the vault locks or the session ends.
+It holds it in memory alone until its lease ends or the session does.
 A session kept from before is asked before it is trusted, as a session
 outlives a lock.
 
@@ -21,7 +21,7 @@ encriox ends before Gecko has opened anything of the profile (W15).
 At a lock it closes, letting Gecko write what it holds under its keys
 first (W20). From its first window it keeps a foreground service, so
 that Android never freezes it while it holds the keys, with a
-notification whose Lock button locks the vault; it closes after five
+notification whose Lock button ends its lease; it closes after five
 minutes in the background, and at once if it holds the keys in the
 background without the service, as a process started with no window
 would (W27, W31). The service is stopped before the process ends, or
@@ -31,6 +31,14 @@ a crash of the process that started it, with no window and nothing to
 deliver, it goes into the foreground, as Android requires, and stops
 (W33).
 
+The unlock is the browser's alone, and so is the lease it starts, which
+would end 15 minutes after it, as the browser reads its key once and
+asks encri nothing more (encri-api L29, encri D150). So it renews its
+lease at half the time it has left while it holds the key, and closes,
+as at a lock, when encri says the lease has ended, 12 hours after the
+unlock at the latest. encri's screens are asked for only once the
+client trusts encri (encri-api L33).
+
 The stage 1 spike's patches 0010 and 0016, the stage 2 spike's 0006,
 0010 and 0012, and stage 3's 0019 and 0020, as one, without the gate,
 which stays in the spikes.
@@ -39,13 +47,13 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  .../fenix/app/src/main/AndroidManifest.xml    |  17 ++
  .../java/org/mozilla/fenix/encri/EncriHold.kt | 232 ++++++++++++++++++
- .../java/org/mozilla/fenix/encri/EncriKey.kt  | 180 ++++++++++++++
+ .../java/org/mozilla/fenix/encri/EncriKey.kt  | 222 +++++++++++++++++
  .../mozilla/fenix/encri/EncriProfileSecret.kt | 178 ++++++++++++++
  .../org/mozilla/fenix/encri/EncriUnlock.kt    | 142 +++++++++++
- .../fenix/encri/EncriUnlockActivity.kt        |  62 +++++
- .../org/mozilla/fenix/encri/EncriVault.kt     |  82 +++++++
+ .../fenix/encri/EncriUnlockActivity.kt        |  74 ++++++
+ .../org/mozilla/fenix/encri/EncriVault.kt     |  83 +++++++
  .../org/mozilla/fenix/gecko/GeckoProvider.kt  |   7 +
- 8 files changed, 900 insertions(+)
+ 8 files changed, 955 insertions(+)
  create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
  create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKey.kt
  create mode 100644 mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriProfileSecret.kt
@@ -83,7 +91,7 @@ index e41386e1dd..077e5f32eb 100644
              android:exported="false"
 diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
 new file mode 100644
-index 0000000000..78a9f0dff1
+index 0000000000..652657aaf6
 --- /dev/null
 +++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriHold.kt
 @@ -0,0 +1,232 @@
@@ -232,8 +240,8 @@ index 0000000000..78a9f0dff1
 +
 +/**
 + * The foreground service the browser keeps while it holds the vault's keys ([EncriHold]), with a notification
-+ * carrying a Lock button, which locks the vault for every app, as encri's own Lock does: the browser then closes,
-+ * as at any lock.
++ * carrying a Lock button, which ends the browser's lease and no other app's (encri-api L29), where encri's own Lock
++ * ends every app's: the browser then closes, as at any lock.
 + */
 +class EncriHoldService : Service() {
 +    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -321,10 +329,10 @@ index 0000000000..78a9f0dff1
 +}
 diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKey.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKey.kt
 new file mode 100644
-index 0000000000..29c8a4477b
+index 0000000000..0160bfd021
 --- /dev/null
 +++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriKey.kt
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,222 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -332,22 +340,30 @@ index 0000000000..29c8a4477b
 +package org.mozilla.fenix.encri
 +
 +import android.os.ParcelFileDescriptor
++import android.util.Log
 +import com.systemhalted.encri.client.EncriDocument
 +import com.systemhalted.encri.client.EncriResult
 +import com.systemhalted.encri.client.EncriSession
++import com.systemhalted.encri.client.Failure
 +import com.systemhalted.encri.client.NameConflict
 +import com.systemhalted.encri.client.VaultEvent
 +import java.security.SecureRandom
++import kotlin.time.Duration.Companion.seconds
 +import kotlinx.coroutines.CoroutineScope
 +import kotlinx.coroutines.Dispatchers
 +import kotlinx.coroutines.Job
 +import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.awaitCancellation
++import kotlinx.coroutines.delay
 +import kotlinx.coroutines.flow.Flow
 +import kotlinx.coroutines.flow.MutableStateFlow
 +import kotlinx.coroutines.flow.distinctUntilChanged
++import kotlinx.coroutines.flow.filter
 +import kotlinx.coroutines.flow.filterNotNull
 +import kotlinx.coroutines.flow.first
++import kotlinx.coroutines.flow.flow
 +import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.flow.merge
 +import kotlinx.coroutines.launch
 +import kotlinx.coroutines.sync.Mutex
 +import kotlinx.coroutines.sync.withLock
@@ -356,8 +372,12 @@ index 0000000000..29c8a4477b
 +/**
 + * The browser's own key, the study's *vault-gated key* (encriox W6): 32 random bytes, kept as a hidden document,
 + * [NAME], at the top of the folder the vault allows this browser (W10), read once the vault is open to it, and held in
-+ * memory alone until the vault locks or the session ends. It is the browser's key and not one of encri's, the content
-+ * of a document, so encri's *keys never leave encri* holds.
++ * memory alone until the browser's lease ends or the session does. It is the browser's key and not one of encri's, the
++ * content of a document, so encri's *keys never leave encri* holds.
++ *
++ * The browser reads the key once and asks encri nothing more, so it renews its lease while it holds the key, or the
++ * lease would end 15 minutes after the unlock (encri-api L29). No renewal carries it past 12 hours after the unlock,
++ * and the browser closes then, as at a lock.
 + *
 + * The document is never written over. One of the wrong length, two of the name, or one that does not read back as it
 + * was written are refused: whatever was sealed with the key it held would be lost.
@@ -366,6 +386,7 @@ index 0000000000..29c8a4477b
 +    const val NAME = ".encriox.key"
 +    private const val BYTES = 32
 +    private const val OCTET_STREAM = "application/octet-stream"
++    private val RENEWAL_FLOOR = 30.seconds
 +
 +    private val guard = Mutex()
 +    private val held = MutableStateFlow<ByteArray?>(null)
@@ -429,7 +450,11 @@ index 0000000000..29c8a4477b
 +                watcher?.cancel()
 +                watcher =
 +                    watching.launch {
-+                        session.events.first { it == VaultEvent.Locked || it == VaultEvent.Ended }
++                        // Whichever comes first: encri's word of the lease's end or the session's, or a renewal refused.
++                        merge(
++                            session.events.filter { it == VaultEvent.Locked || it == VaultEvent.Ended },
++                            flow { emit(keepLease(session)) },
++                        ).first()
 +                        forget()
 +                    }
 +                holding
@@ -437,6 +462,31 @@ index 0000000000..29c8a4477b
 +                Holding.Refused(refused.message.orEmpty())
 +            }
 +        }
++
++    /**
++     * Renews the browser's lease at half the time it has left, and returns once encri answers that it has ended. Never
++     * returns for an encri below contract version 4, which has no leases.
++     */
++    private suspend fun keepLease(session: EncriSession): VaultEvent {
++        while (true) {
++            when (val renewed = session.renew()) {
++                is EncriResult.Ok -> {
++                    Log.i(EncriVault.TAG, "lease: renewed, ${renewed.value.inWholeSeconds}s left")
++                    delay((renewed.value / 2).coerceAtLeast(RENEWAL_FLOOR))
++                }
++                is EncriResult.Failed ->
++                    when (renewed.failure) {
++                        Failure.LOCKED -> {
++                            Log.i(EncriVault.TAG, "lease: ended")
++                            return VaultEvent.Locked
++                        }
++                        Failure.UNSUPPORTED -> awaitCancellation()
++                        // Tried again: encri's end comes as the session's.
++                        else -> delay(RENEWAL_FLOOR)
++                    }
++            }
++        }
++    }
 +
 +    /** Drops the key, as a lock does. */
 +    suspend fun forget() =
@@ -839,16 +889,17 @@ index 0000000000..36076cc4e6
 +}
 diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlockActivity.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlockActivity.kt
 new file mode 100644
-index 0000000000..c0698a054e
+index 0000000000..d6a2134fca
 --- /dev/null
 +++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriUnlockActivity.kt
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,74 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
 +
 +package org.mozilla.fenix.encri
 +
++import android.content.Intent
 +import android.os.Bundle
 +import android.util.Log
 +import androidx.activity.ComponentActivity
@@ -876,12 +927,23 @@ index 0000000000..c0698a054e
 +    private suspend fun proceed() {
 +        when (val opening = EncriVault.open(this)) {
 +            EncriVault.Opening.NotAuthorized ->
-+                if (asked.add(AUTHORIZE)) ask.launch(Encri.authorizationIntent(EncriVault.RIGHTS)) else answer(opening)
++                if (asked.add(AUTHORIZE)) {
++                    show(Encri.authorizationIntent(this, EncriVault.RIGHTS), opening)
++                } else {
++                    answer(opening)
++                }
++            // Unlocks for the browser alone, for encri's default length, which its use renews (encri-api L29).
 +            EncriVault.Opening.Locked ->
-+                if (asked.add(UNLOCK)) ask.launch(Encri.unlockIntent()) else answer(opening)
++                if (asked.add(UNLOCK)) show(Encri.unlockIntent(this), opening) else answer(opening)
 +            else -> answer(opening)
 +        }
 +    }
++
++    /** Shows encri's screen, or answers [opening] where the client gives none: encri is not trusted (encri-api L33). */
++    private fun show(
++        screen: Intent?,
++        opening: EncriVault.Opening,
++    ) = if (screen != null) ask.launch(screen) else answer(opening)
 +
 +    private fun answer(opening: EncriVault.Opening) {
 +        val open = opening is EncriVault.Opening.Open
@@ -907,10 +969,10 @@ index 0000000000..c0698a054e
 +}
 diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriVault.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriVault.kt
 new file mode 100644
-index 0000000000..bd6f0bf178
+index 0000000000..3b8aed6577
 --- /dev/null
 +++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/encri/EncriVault.kt
-@@ -0,0 +1,82 @@
+@@ -0,0 +1,83 @@
 +/* This Source Code Form is subject to the terms of the Mozilla Public
 + * License, v. 2.0. If a copy of the MPL was not distributed with this
 + * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
@@ -981,8 +1043,9 @@ index 0000000000..bd6f0bf178
 +        }
 +
 +    /**
-+     * Locks the vault, for every app and for encri, through the session the browser holds: the browser hears of it as
-+     * of any lock, and closes. Whether encri locked it.
++     * Ends the browser's lease, and no other app's (encri-api L29), through the session the browser holds: the browser
++     * hears of it as of any lock, and closes. Whether encri ended it. An encri below contract version 4 locks the vault
++     * for every app.
 +     */
 +    suspend fun lock(): Boolean = guard.withLock { session?.lock() is EncriResult.Ok }
 +

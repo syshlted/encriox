@@ -1,0 +1,83 @@
+#!/bin/sh
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# Whether encriox keeps its lease while it is open (encri-api L29, encri D150; ROADMAP.md, item 7). It reads its key
+# once and asks encri nothing more, so a lease it did not renew would lapse, and the browser close as at a lock.
+#
+#   scripts/check-lease <adb serial> [package]
+#
+# The browser is started, through encri's unlock where encri asks, and kept in front, the screen held on while the
+# phone is plugged in, for as long as its first renewal says the lease has left and 90 seconds more. It fails if the
+# browser closed or stopped meanwhile, renewed its lease fewer than twice, or is not among the apps encri's
+# notification says the vault is open to.
+#
+# For a debuggable build, com.systemhalted.encriox.debug by default. Where encri asks, it types the test vault's
+# passphrase on file, as the spikes' checks do (PASSPHRASES, ~/.config/encri-images/test-vaults by default); with
+# PASSPHRASES empty it types nothing, and waits five minutes for the phone's owner to unlock, as the G6's vault needs.
+# It captures nothing of the screen but encri's own, to find its passphrase field, and brings back from the phone no
+# notification's text but encri's "Open to" line. LG's framework logs every key typed, so the log is emptied after.
+set -eu
+export LC_ALL=C
+here=$(cd "$(dirname "$0")" && pwd)
+serial=${1:?usage: check-lease <adb serial> [package]}
+package=${2:-com.systemhalted.encriox.debug}
+adb="${ADB:-$HOME/Android/Sdk/platform-tools/adb} -s $serial"
+passphrases=${PASSPHRASES-$HOME/.config/encri-images/test-vaults}
+wait=30
+[ -n "$passphrases" ] || wait=300
+work=$(mktemp -d)
+stay=$($adb shell settings get global stay_on_while_plugged_in | tr -d '\r')
+logger=
+trap '[ -z "$logger" ] || kill "$logger" 2>/dev/null || true
+    $adb shell settings put global stay_on_while_plugged_in "$stay" 2>/dev/null || true
+    [ -z "$passphrases" ] || $adb logcat -c 2>/dev/null || true; rm -rf "$work"' EXIT
+fail() {
+    echo "check-lease: $*" >&2
+    exit 1
+}
+. "$here/spike/stage-2/encri-screen"
+# Streamed from the start: in a quarter of an hour a full buffer would lose the browser's lines first.
+since=$($adb shell date +%s.%N | tr -d '\r' | sed 's/\(\.[0-9][0-9][0-9]\).*/\1/')
+$adb logcat -v epoch -T "$since" -s encriox > "$work/log" 2>/dev/null &
+logger=$!
+log() { cat "$work/log"; }
+
+$adb shell settings put global stay_on_while_plugged_in 7
+$adb shell input keyevent KEYCODE_WAKEUP
+$adb shell am force-stop "$package"
+# The notification shade, left open, would cover encri's unlock.
+$adb shell cmd statusbar collapse 2>/dev/null || true
+# The browser's own entry: `monkey` picks any launcher entry, and the debug build's LeakCanary is one.
+$adb shell am start -n "$package/.App" >/dev/null
+tries=0
+until log | grep -q 'profile secret given'; do
+    tries=$((tries + 1))
+    [ $tries -le $wait ] || fail "$package did not get the profile's secret"
+    [ -z "$passphrases" ] || [ -z "$(centre Passphrase)" ] || unlock
+    sleep 1
+done
+tries=0
+until left=$(log | sed -n 's/.*lease: renewed, \([0-9]*\)s left.*/\1/p' | head -n 1) && [ -n "$left" ]; do
+    tries=$((tries + 1))
+    [ $tries -le 30 ] || fail "$package renewed no lease"
+    sleep 1
+done
+pid=$($adb shell pidof "$package" | tr -d '\r')
+echo "== $serial, $package, pid $pid: the lease has ${left}s left; held $((left + 90))s"
+sleep $((left + 90))
+
+status=0
+now=$($adb shell pidof "$package" | tr -d '\r')
+[ "$now" = "$pid" ] || { echo "  the browser's process is ${now:-gone}, not $pid"; status=1; }
+if log | grep -E 'browser (closes|closed|stops)|lease: ended'; then status=1; fi
+renewals=$(log | grep -c 'lease: renewed' || true)
+echo "  renewals: $renewals"
+[ "$renewals" -ge 2 ] || status=1
+# encri's own notification names every app holding a lease (encri D150); grep runs on the phone.
+open=$($adb shell "dumpsys notification --noredact | grep -o 'android.text=String (Open to [^)]*)'" | tr -d '\r')
+echo "  encri's notification: ${open:-none}"
+echo "$open" | grep -qi encriox || status=1
+[ $status -eq 0 ] && echo "  passed" || echo "  failed"
+exit $status
