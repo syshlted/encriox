@@ -220,6 +220,12 @@ sources are there, and are not repeated here:
      L28, on the branch `registry-encriox` for the user's review, then encri's pin at a commit with it.
    - **The first usable build**, signed, on the S9, the A20 and the S24, the S24's rounds each named to the user
      first (W17, flag 1), and used for some days. Then a signed build at every Firefox release, every two weeks.
+7. **A lease per app** (encri D150, encri-api L29), added 2026-12-01, first in the suite's queue. Each app unlocks
+   the vault for itself, and its use keeps its lease. encriox reads its key at start and nothing after, so its lease
+   would lapse after its length, 15 minutes unless it asks for longer, and the browser would close as at a lock (W20).
+   It must renew its lease while it holds its keys, and close when the lease reaches its longest, 12 hours. Its
+   notification's *Lock* would end encriox's lease alone, not every app's (W27). The pin moves to an encri-api commit
+   with version 4, and all of it is run on a phone once encri has built the leases.
 
 ## Before the first release
 
