@@ -2,8 +2,8 @@
 
 *2026-12-06 · built on the user's word ("ok let's commit the roadmap for encriox, and start the migration to the new
 contract. Let's get all of the apps on the new api version."), `ROADMAP.md`'s item 7. **Flagged for veto on four
-points** (below). Built at every prefix from 0013; **not yet run on a phone**: the G6's vault needs its owner's
-unlock, and two rounds of `check-lease` waiting for it timed out (below).*
+points** (below). Built at every prefix from 0013, and **run on the G6** with its owner's unlock, after two rounds of
+`check-lease` that waited for it in vain (below).*
 
 #### What was built
 
@@ -33,9 +33,11 @@ unlock, and two rounds of `check-lease` waiting for it timed out (below).*
   series' unit tests at the tip (`build test`): 226 passed and 4 skipped, the first count on 161.0, where 162.0b3's
   newer components had 248 (W34). Prefixes 0001 to 0012 do not build encri-api, and were not built again.
 - **On the G6, the start reached encri's new unlock**, which said *This unlock is for encriox debug only*:
-  version 4's, through the trust gate. **The lease's renewal is not measured**: the passphrase on file
-  was refused (`UnlockResult.Refused`), as the spikes' brief records of the G6's vault, and the owner's unlock was
-  not given within either round's five minutes.
+  version 4's, through the trust gate. **The lease outlived its length**: with the owner's unlock, the first renewal
+  said 900 seconds were left, and `check-lease` held the browser in front 990 seconds, one process throughout, which
+  renewed its lease three times and closed nothing; encri's notification said *Open to encriox debug*. In the two
+  rounds before, the passphrase on file was refused (`UnlockResult.Refused`), as the spikes' brief records of the
+  G6's vault, and the owner's unlock was not given within the five minutes.
 
 #### Found and fixed
 
@@ -65,7 +67,5 @@ unlock, and two rounds of `check-lease` waiting for it timed out (below).*
 
 #### Owed
 
-- **`check-lease` on a phone**, with the owner there to unlock on the G6, or with a passphrase on file that opens it:
-  the renewals, the browser open past 15 minutes, and encri's notification naming it.
 - The notification's Lock with another app's lease alive, and the lease's end at 12 hours, are encri's `lock()` and
   encri's cap, checked across two apps on the G6 by encri-api's `LeasesAcrossAppsTest` (L29); not through encriox.

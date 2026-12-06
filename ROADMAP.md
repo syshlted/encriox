@@ -226,7 +226,8 @@ sources are there, and are not repeated here:
    ~~It must renew its lease while it holds its keys, and close when the lease reaches its longest, 12 hours. Its
    notification's *Lock* would end encriox's lease alone, not every app's (W27). The pin moves to an encri-api commit
    with version 4~~ **built 2026-12-06 (W35)**, at encri-api `eea56ac`, every prefix from 0013 built; owed, ~~all of
-   it~~ `scripts/check-lease` run on a phone, with the G6's owner there to unlock, and W35's four flags.
+   it~~ ~~`scripts/check-lease` run on a phone, with the G6's owner there to unlock~~ **passed on the G6 the same
+   day**, and W35's four flags.
 
 ## Before the first release
 

@@ -10,8 +10,8 @@ encriox is built against encri-api `eea56ac`, contract version 4, where each app
 holds a lease (W35). The browser reads its key once, so it renews its lease while it holds the key, and closes as at
 a lock when encri ends it, 12 hours after the unlock at the latest; its notification's *Lock* ends its own lease, not
 every app's. encri's screens are asked for only of an encri the client trusts. `scripts/check-lease` checks it on a
-phone, not yet run: the G6's vault needs its owner's unlock. The checks start the browser's own entry, where
-`monkey` could start LeakCanary's.
+phone, and passed on the G6: the browser stayed open past its 15-minute lease, renewing it three times. The checks
+start the browser's own entry, where `monkey` could start LeakCanary's.
 
 ### Firefox's strings, Mozilla's screens, a store's key changed, and following a release (2026-11-29)
 

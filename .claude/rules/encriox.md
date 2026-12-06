@@ -161,7 +161,8 @@ never kills. **What is still Fenix's**: its icons and wordmark (`ROADMAP.md`, it
   merged, obfsvfs's 28 tests and the series' 248 passing, and `check-plaintext`, `check-rekey` and the screens on the
   G6.
 - **The series at encri-api `eea56ac`, contract version 4** (W35): every prefix from 0013 built, and 226 unit
-  tests passed with 4 skipped, the first count on 161.0. `check-lease` is not yet run on a phone.
+  tests passed with 4 skipped, the first count on 161.0. `check-lease` passed on the G6, its owner unlocking: the
+  browser in front 990 seconds on a lease of 900, renewed three times, and named in encri's notification.
 
 ## Decisions
 
