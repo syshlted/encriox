@@ -43,7 +43,8 @@ $adb reverse tcp:$port tcp:$port >/dev/null
 $adb shell am force-stop "$package"
 # The notification shade, left open, would cover encri's unlock.
 $adb shell cmd statusbar collapse 2>/dev/null || true
-$adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+# The browser's own entry: `monkey` picks any launcher entry, and the debug build's LeakCanary is one.
+$adb shell am start -n "$package/.App" >/dev/null
 # encri's unlock comes up where the vault is locked; the browser goes on once Gecko has its secret.
 tries=0
 until log | grep -q 'profile secret given'; do

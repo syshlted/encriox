@@ -47,7 +47,14 @@ for line in open(sys.argv[1]):
     fi
     # The keyboard may cover the button: Back hides it, and only while it is shown.
     $adb shell dumpsys input_method | grep -q 'mInputShown=true' && $adb shell input keyevent KEYCODE_BACK
-    button=$(centre "Unlock with passphrase")
+    # Read once the keyboard has gone: a dump while it goes finds no button, or one where it was before (encri D150's
+    # screen moves it, and a tap meant for it once reached the fingerprint button above it).
+    button=
+    for _ in 1 2 3; do
+        sleep 1
+        button=$(centre "Unlock with passphrase")
+        [ -z "$button" ] || break
+    done
     [ -n "$button" ] || fail "encri's screen has no unlock button"
     $adb shell input tap $button
 }

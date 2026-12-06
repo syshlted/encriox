@@ -66,7 +66,8 @@ start() {
     $adb logcat -c
     mark
     $adb shell cmd statusbar collapse 2>/dev/null || true
-    $adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
+    # The browser's own entry: `monkey` picks any launcher entry, and the debug build's LeakCanary is one.
+    $adb shell am start -n "$package/.App" >/dev/null
     tries=0
     until log | grep -q 'profile secret given'; do
         tries=$((tries + 1))
