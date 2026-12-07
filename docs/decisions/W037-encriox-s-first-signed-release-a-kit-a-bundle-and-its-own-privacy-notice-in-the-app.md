@@ -1,8 +1,9 @@
 # W37 — encriox's first signed release: an upload key, a kit for the key machine, a bundle for one ABI, and its own privacy notice in the app
 
 *2026-12-07 · accepted on the user's word (below). Patches 0031, the privacy notice in About and the onboarding,
-0032, a bundle for the ABI Gecko is built for, and 0033, the release's version name; `scripts/release/`; the release type's bundle. **Flagged for veto on
-six points** (below).*
+0032, a bundle for the ABI Gecko is built for, 0033, the release's version name, and 0034, no icon from Mozilla's
+image CDN; `scripts/release/`; the release type's bundle; `ENCRIOX_TARGET`. **Flagged for veto on seven points**
+(below).*
 
 #### What the user decided
 
@@ -44,9 +45,24 @@ six points** (below).*
    out. The card shows encriox's logo, `ic_firefox` since patch 0029, not Fenix's artwork.
 7. **Patch 0033, the release's version name**, *161.0-1*, the Firefox release and encriox's count (W17's decision 5),
    as W32 had it and never built (below).
+8. **Patch 0034, no icon from Mozilla's image CDN** (below): the Merino manifest Fenix ships, 2,084 popular sites, is
+   read without the icon it names for each, all of them on `prod-images.merino.prod.webservices.mozgcp.net`. The icons
+   component and the home's popular sites asked for them; a site's icon comes from the site once it is visited, and a
+   popular site the home suggests shows a generated one. The manifest itself stays, its sites, titles and ranks.
+9. **`ENCRIOX_TARGET` builds a debug build for another ABI**, `x86_64-linux-android` for Waydroid on bigtab01, in an
+   objdir of its own, `obj-encriox-<target>`, beside arm64's. `kit.sh` unsets it: the release is arm64's (flag 2).
 
 #### Found and fixed
 
+- **encriox fetched site icons from Mozilla**, `prod-images.merino.prod.webservices.mozgcp.net`: `check-servers`'
+  first run on a phone with network, the A20's, failed on it. Android Components' icons component takes each popular
+  site's icon from the Merino manifest's URL before the site's own, and its home suggests popular sites
+  with those icons. W32 turned Mozilla's services off and W34 its screens; this asks nothing of Merino's service, and
+  so neither found it, and the privacy notice (W36), which lists what encriox contacts, did not name it (patch
+  0034).
+- **Gradle keeps the objdir mach named**, in the checkout's `.gradle/mach-environment-cache`, keyed on the mozconfig's
+  text, which is one for every `ENCRIOX_TARGET`: an arm64 build after an x86_64 one went to the x86_64 objdir, and
+  failed there, *`nimbus-fml` binary not found*. `scripts/build` removes the cache before each build.
 - **Every release said *161.0-release***, not W32's *161.0-1*: Firefox's root `build.gradle` sets each project's
   `ext.versionName` to Gecko's version and channel, and Fenix's `Config.releaseVersionName` reads that before the
   `-PversionName` `scripts/build` passes. Fenix's release takes the start parameter's (patch 0033; W32 amended).
@@ -59,8 +75,18 @@ six points** (below).*
   APK of 248,677,179 bytes, its native libraries stored, and a bundle of 133,950,419, each with `arm64-v8a`'s
   libraries alone; `com.systemhalted.encriox`, *161.0-1*, version code 2016200735, above L28's floor, minSdk 27,
   targetSdk 37. With 0032 alone it said *161.0-release*.
-- **Not seen yet**: the welcome card and About's row on a phone; the G6 and the S9 have no network, and the A20 and
-  bigtab01 were not reachable over adb.
+- **`check-servers` on the A20**, its first run on a phone with network, with patch 0031's debug build: Remote
+  Settings' `content-signature-2.cdn.mozilla.net`, the page, and `prod-images.merino.prod.webservices.mozgcp.net`,
+  which failed it, its sockets reaching two addresses; with patch 0034, Remote Settings and the page alone, one
+  address, and it passed. It had started the browser behind the A20's lock screen, asleep, and waited for a secret
+  that never came: it wakes the phone first since.
+- **About's *Privacy notice*** on the A20, below *Crashes*, opening https://syshlted.github.io/encriox/privacy/ in a
+  tab.
+- **The debug build with patch 0034** in 52 minutes, most of Gecko compiled again after the run that had gone to the
+  x86_64 objdir; the manifest's tests, 10, passing, the one Fenix had for an icon asking for none.
+- **Not seen yet**: the welcome card, which Fenix shows in a release build alone, not in a debug one; the S9, whose
+  vault refused the passphrase on file and waits for its owner; Waydroid on bigtab01, whose x86_64 build is not
+  finished.
 
 #### Rejected
 
@@ -84,6 +110,8 @@ six points** (below).*
 5. **The welcome's *Continue* is the terms card's**: it records, in Fenix's settings, that the terms were accepted, and
    starts Glean, which encriox's sends nothing from (W32). Glean started after the onboarding before.
 6. **The kit's bundletool is the build's single jar**, pinned in `kit.sh`, not each jar of AGP's classpath.
+7. **The home's popular sites stay, with a generated icon each** (patch 0034), where taking them out was the other
+   way: the list is in the app, and a site in it is asked for nothing until the user opens it.
 
 #### Owed
 

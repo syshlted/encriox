@@ -20,7 +20,8 @@ encriox itself, as against the spikes: `firefox-release` names the Firefox relea
 commit (W9); `patches/` is its series on that tag; `scripts/fetch` makes a shallow checkout of the tag with the series
 committed on a branch of its own, `encriox`; and `scripts/build` compiles it with `scripts/mozconfig`, Gecko and
 application-services' megazord from the checkout, then Fenix against them, debug or encriox's own release type, with
-encri-api's client from source (W26, W30). `config/encri-api.pin` names the encri-api commit it is built against, and
+encri-api's client from source (W26, W30), for arm64, or for the ABI `ENCRIOX_TARGET` names in an objdir of its own,
+x86_64 for Waydroid (W37). `config/encri-api.pin` names the encri-api commit it is built against, and
 `scripts/ci/encri-api` puts a checkout there or says whether it is, as the companions' does. `scripts/check-plaintext`,
 `scripts/check-servers`, `scripts/check-rekey` and `scripts/check-lease` are encriox's own checks, on a phone, of a
 debuggable build (W32, W34, W35), and `scripts/build test` runs the series' unit tests. `scripts/follow` follows each
@@ -33,7 +34,7 @@ This brief is level 1; full records are in `docs/decisions/`.
 
 ## What the series holds
 
-Thirty-three patches on Firefox 161.0 (W30, W32, W33, W34, W36, W37): stage 3's sealing, encriox's build type and package, its Gecko
+Thirty-four patches on Firefox 161.0 (W30, W32, W33, W34, W36, W37): stage 3's sealing, encriox's build type and package, its Gecko
 prefs, the spikes' patches that are encriox's, rewritten without the gate, its name, and what the spikes left:
 
 | Patch | What it carries | From the spikes |
@@ -71,6 +72,7 @@ prefs, the spikes' patches that are encriox's, rewritten without the gate, its n
 | 0031 | encriox's own privacy notice in About, and the onboarding's first card its welcome, with the notice alone | none (W37) |
 | 0032 | a run that builds a bundle keeps it and its one APK to the ABI Gecko is built for | none (W37) |
 | 0033 | the release's version name the one `scripts/build` gives, *161.0-1*, not Gecko's *161.0-release* | none (W37) |
+| 0034 | the Merino manifest read without its icons, so that no site's icon comes from Mozilla's image CDN | none (W37) |
 
 **The gate stays in the spikes**, with the loopback server, every tab private, the benches and the StrictMode that
 never kills. **What is still Fenix's**: ~~its icons and wordmark~~ the icons of channels encriox does not build,
@@ -148,6 +150,11 @@ from Android 8 (W36).
 - **Firefox's root build sets every project's `ext.versionName`**, Gecko's version and channel, which hides a
   `-PversionName` from `project.property`: Fenix's release read *161.0-release* until patch 0033 read the start
   parameter's (W37).
+- **Android Components' icons take a popular site's icon from Mozilla's image CDN**, from the Merino manifest Fenix
+  ships, before the site's own, and its home shows popular sites with them: no service of Mozilla's is asked, so
+  turning them off missed it, and `check-servers` found it (W37, patch 0034).
+- **Gradle keeps the objdir mach named**, in the checkout's `.gradle/mach-environment-cache`, keyed on the mozconfig's
+  text alone: an arm64 build after an `ENCRIOX_TARGET` one went to that one's objdir. `build` removes it (W37).
 - **A Gradle run with a bundle in it builds no APK per ABI**: Fenix turns its ABI splits off for the whole run, and
   stores native libraries uncompressed, so its one APK is about twice the size of an ABI's (W37).
 - **The G6 has no network**, nor the S9, since 2026-12-04 17:05: the hotspot turns both away at association,
@@ -180,6 +187,8 @@ from Android 8 (W36).
 - **The series at encri-api `eea56ac`, contract version 4** (W35): every prefix from 0013 built, and 226 unit
   tests passed with 4 skipped, the first count on 161.0. `check-lease` passed on the G6, its owner unlocking: the
   browser in front 990 seconds on a lease of 900, renewed three times, and named in encri's notification.
+- **`check-servers` on the A20** (W37), its first run on a phone with network: Mozilla's image CDN beside Remote
+  Settings and the page before patch 0034, and Remote Settings and the page alone with it, passing.
 
 ## Decisions
 
@@ -202,6 +211,6 @@ from Android 8 (W36).
 
 ## Open here
 
-- The rest of `ROADMAP.md`'s item 6: `check-servers` on a phone with network, the other checks, which need a harness
+- The rest of `ROADMAP.md`'s item 6: ~~`check-servers` on a phone with network~~ (the A20, W37), the other checks, which need a harness
   or the screens (W33), the icons, from the user's logo (W36), and the first usable build, signed.
 - W26's, W30's, W32's, W33's, W34's and W37's flags; W35's are confirmed.

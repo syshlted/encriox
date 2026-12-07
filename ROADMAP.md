@@ -203,7 +203,8 @@ sources are there, and are not repeated here:
      Page* off, 2026-11-28 (W33)**; ~~Mozilla's services off, M~~
      **off but Remote Settings and Safe Browsing (W32)**, **and Mozilla's screens, *Page summaries*, *Report broken
      site* and Firefox Suggest with them (W34)**,
-     with `scripts/check-servers` written, owed its run on a phone with network, and ~~Firefox accounts' and Sync's
+     with `scripts/check-servers` written, ~~owed its run on a phone with network~~ **run on the A20 2026-12-07, which
+     found Mozilla's image CDN, gone since patch 0034 (W37)**, and ~~Firefox accounts' and Sync's
      entry points~~ **every way to a Mozilla account closed (W33)**;
      ~~a key that does not open the profile, S~~ **done (W32)**, measured on the G6; ~~the About screen's line,
      naming the Firefox release and where the source is (W9, W18), and the version, S~~ **done (W32)**.
@@ -268,7 +269,8 @@ sources are there, and are not repeated here:
 - **A privacy notice**, which Google Play asks of every app, and a site to hold it (W34, flags 6 and 8): **written
   2026-12-07 (W36)**, `site/`, **and published the same day**, at https://syshlted.github.io/encriox/; ~~owed, the
   onboarding's and About's links to it~~ **linked from About and the onboarding the same day (W37, patch 0031)**;
-  owed, `check-servers` on a phone with network before a release relies on it.
+  ~~owed, `check-servers` on a phone with network before a release relies on it~~ **run on the A20 2026-12-07, which
+  found a server the notice did not name, gone since (W37, patch 0034)**.
 - ~~**How encriox keeps its own key**: a document in the vault, as the spike does (W6, flag 1), the same wrapped by a
   Keystore key of its own, or wrapped by encri for its package, which is a change to the contract
   (`open-questions.md`).~~ **A hidden document in the vault, `.encriox.key`, for now (W10).**

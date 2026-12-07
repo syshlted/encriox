@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 20:56:24 +0000
+Subject: [PATCH] fix: fetch no site icon from Mozilla's image CDN
+
+The Merino manifest Fenix ships names an icon for each of its 2,084
+popular sites, on prod-images.merino.prod.webservices.mozgcp.net, and
+the icons component and the home's popular sites fetched them: the
+A20's check-servers found the host, which W34 keeps no reason for.
+The manifest is read without them, so a site's icon comes from the
+site once it is visited, and a popular site shows a generated one.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../service/merino/manifest/MerinoManifestProvider.kt       | 4 +++-
+ .../service/merino/manifest/MerinoManifestProviderTest.kt   | 6 ++++--
+ 2 files changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/mobile/android/android-components/components/service/merino-manifest/src/main/java/mozilla/components/service/merino/manifest/MerinoManifestProvider.kt b/mobile/android/android-components/components/service/merino-manifest/src/main/java/mozilla/components/service/merino/manifest/MerinoManifestProvider.kt
+index 0a69e9a19f..8510c55b43 100644
+--- a/mobile/android/android-components/components/service/merino-manifest/src/main/java/mozilla/components/service/merino/manifest/MerinoManifestProvider.kt
++++ b/mobile/android/android-components/components/service/merino-manifest/src/main/java/mozilla/components/service/merino/manifest/MerinoManifestProvider.kt
+@@ -73,7 +73,9 @@ class MerinoManifestProvider(private val assetManager: AssetManager) {
+                 .sortedBy { it.rank }
+                 .forEach { entry ->
+                     val host = entry.url.toUri().hostWithoutCommonPrefixes ?: return@forEach
+-                    domainMap.putIfAbsent(host, entry)
++                    // encriox (its W34): no icon from Mozilla's image CDN, which every entry's icon is on; a
++                    // site's icon comes from the site, once the user visits it.
++                    domainMap.putIfAbsent(host, entry.copy(icon = ""))
+                 }
+ 
+             domainMap
+diff --git a/mobile/android/android-components/components/service/merino-manifest/src/test/java/mozilla/components/service/merino/manifest/MerinoManifestProviderTest.kt b/mobile/android/android-components/components/service/merino-manifest/src/test/java/mozilla/components/service/merino/manifest/MerinoManifestProviderTest.kt
+index 25f52890b2..ee3e5889ad 100644
+--- a/mobile/android/android-components/components/service/merino-manifest/src/test/java/mozilla/components/service/merino/manifest/MerinoManifestProviderTest.kt
++++ b/mobile/android/android-components/components/service/merino-manifest/src/test/java/mozilla/components/service/merino/manifest/MerinoManifestProviderTest.kt
+@@ -36,9 +36,11 @@ class MerinoManifestProviderTest {
+     }
+ 
+     @Test
+-    fun `GIVEN host has a non-blank icon WHEN the icon URL is fetched THEN return the icon URL`() {
++    fun `GIVEN host has a non-blank icon WHEN the icon URL is fetched THEN return null, as encriox fetches none from Mozilla`() {
+         val provider = providerWith(TEST_JSON)
+-        assertNotNull(provider.getIconUrl("google.com"))
++        assertNull(provider.getIconUrl("google.com"))
++        assertEquals("", provider.getManifestEntry("google.com")!!.icon)
++        assertTrue(provider.getTopDomains().all { it.icon.isEmpty() })
+     }
+ 
+     @Test
+-- 
+2.47.3
+
