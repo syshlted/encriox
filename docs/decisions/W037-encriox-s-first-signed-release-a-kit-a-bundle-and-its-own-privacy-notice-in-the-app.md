@@ -104,9 +104,18 @@ image CDN, and 0035, Nimbus's features generated again when an included file cha
   tab.
 - **The debug build with patch 0034** in 52 minutes, most of Gecko compiled again after the run that had gone to the
   x86_64 objdir; the manifest's tests, 10, passing, the one Fenix had for an icon asking for none.
-- **Not seen yet**: the welcome card, which Fenix shows in a release build alone, not in a debug one; the S9, whose
-  vault refused the passphrase on file and waits for its owner; Waydroid on bigtab01, whose x86_64 build is not
-  finished.
+- **The release with patch 0035**, from `afb1097`, the kit's, in 17 minutes: an APK of 248,642,267 bytes and a bundle
+  of 133,934,313, version code 2016200767, whose hour is 23:00, the build's, where 0034's kit built at 22:14 said
+  19:00. Its APK, signed with this machine's debug key and installed on the A20, then removed: encri's unlock and
+  consent for `com.systemhalted.encriox`, then the welcome card, *Welcome to encriox*, Fenix's subtitle, *encriox
+  collects nothing about you. Its Privacy Notice says what it connects to, and why.*, and *Continue*; its link opened
+  encriox's notice in a custom tab.
+- **The x86_64 debug build** for Waydroid, in 55 minutes, an objdir of its own beside arm64's, its APK of 180,866,108
+  bytes installed on bigtab01's Waydroid; its start there went no further than encri's unlock, as YouTube was playing
+  in front, and the checks wait for the tablet to be free. Waydroid refuses `run-as`, so `check-plaintext` and
+  `check-rekey` cannot read the browser's files there, and its encri, 0.1.0 of 2026-12-02, is older than encri's
+  leases (encri D150, 2026-12-05), which `check-lease` needs.
+- **Not seen yet**: the S9, whose vault refused the passphrase on file and waits for its owner; encriox on Waydroid.
 
 #### Rejected
 
@@ -135,7 +144,7 @@ image CDN, and 0035, Nimbus's features generated again when an included file cha
 
 #### Owed
 
-- The kit signed on the key machine, `sign.sh --verify` here on what comes back, and the bundle uploaded to Play's
+- The kit from `afb1097`, `encriox-161.0-1-afb1097af175`, signed on the key machine, `sign.sh --verify` here on what comes back, and the bundle uploaded to Play's
   internal testing track, with `encriox-app-signing` given through PEPK at the first release.
 - encri-api's registry entry merged (L28), and encri's pin moved to it, so that encri recognizes encriox's
   updates (encri D130).
