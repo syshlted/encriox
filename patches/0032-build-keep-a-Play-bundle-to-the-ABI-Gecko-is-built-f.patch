@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 20:08:12 +0000
+Subject: [PATCH] build: keep a Play bundle to the ABI Gecko is built for
+
+encriox builds Gecko for one ABI, arm64-v8a (scripts/mozconfig). A
+Gradle run that builds a bundle makes one APK, not one per ABI, and a
+dependency's libraries for every ABI, JNA's among them, would have Play
+offer encriox to phones it then installs on without Gecko: in such a
+run, ndk.abiFilters keeps the bundle and the APK to Gecko's ABI, which
+the build's mozconfig names (W37).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mobile/android/fenix/app/build.gradle | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index b5150756bb..53afa52a56 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -264,6 +264,17 @@ android {
+         }
+     }
+ 
++    // encriox (W37): Gecko is built for one ABI (scripts/mozconfig). A build with a bundle makes one APK and the
++    // bundle, and both keep to that ABI: a dependency's libraries for the others would have Play install encriox
++    // where it has no Gecko.
++    if (isAppBundle) {
++        defaultConfig {
++            ndk {
++                abiFilters gradle.mozconfig.substs.ANDROID_CPU_ARCH
++            }
++        }
++    }
++
+     lint {
+         lintConfig = file("../../shared-lint.xml")
+         baseline = file("lint-baseline.xml")
+-- 
+2.47.3
+

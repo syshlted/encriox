@@ -10,10 +10,13 @@
 #   scripts/build <firefox checkout> [debug | release | test]
 #
 # `debug` is com.systemhalted.encriox.debug, and `release` encriox's own type, com.systemhalted.encriox, minified and
-# unsigned, for the key machine to sign (W30, encri D141). The checkout, its objdir and mach's state, with the
+# unsigned, its APK and its bundle for Google Play from one run, so with one version code, for the key machine to
+# sign through scripts/release/kit.sh (W30, W37, encri D141). The checkout, its objdir and mach's state, with the
 # toolchains it bootstraps, belong on the drive for large builds (W7); the state goes beside the checkout unless
 # MOZBUILD_STATE_PATH says otherwise. The APKs are under
-# <firefox checkout>/obj-encriox/gradle/build/mobile/android/fenix/app/outputs/apk/<debug|release>/. `test` runs the
+# <firefox checkout>/obj-encriox/gradle/build/mobile/android/fenix/app/outputs/apk/<debug|release>/, and the bundle
+# under outputs/bundle/release/: with a bundle built, Fenix makes one APK, not one per ABI, and patch 0032 keeps both
+# to the ABI Gecko is built for. `test` runs the
 # series' unit tests, Android Components' that it changes, and fails where their results say a test failed.
 # Run no other Gradle build in the suite at the same time: this one includes encri-api, as the companions' do.
 set -eu
@@ -27,7 +30,7 @@ case $type in
     debug) task=fenix:assembleDebug ;;
     # Unsigned: Fenix's release template signs with the debug key unless told not to. Its version name is the
     # release's and encriox's count, 161.0-1; its version code Fenix's, from the build's time (W17's decision 5).
-    release) task="fenix:assembleRelease -PdisableDebugSigning -PversionName=$(cat "$firefox/mobile/android/version.txt")-$ENCRIOX_RELEASE" ;;
+    release) task="fenix:assembleRelease fenix:bundleRelease -PdisableDebugSigning -PversionName=$(cat "$firefox/mobile/android/version.txt")-$ENCRIOX_RELEASE" ;;
     test) task=:components:support-utils:testDebugUnitTest ;;
     *) echo "usage: build <firefox checkout> [debug | release | test]" >&2; exit 2 ;;
 esac

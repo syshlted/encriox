@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 20:17:54 +0000
+Subject: [PATCH] fix: give the release the version name scripts/build passes
+
+Firefox's root build sets every project's ext.versionName to Gecko's
+version and channel, 161.0-release, which hides the -PversionName that
+scripts/build passes from Config.releaseVersionName: every release said
+161.0-release where W32 has 161.0-1. The release takes the versionName
+given on the command line, and Gecko's where none is (W37).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mobile/android/fenix/app/build.gradle | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/mobile/android/fenix/app/build.gradle b/mobile/android/fenix/app/build.gradle
+index 53afa52a56..54dd46d499 100644
+--- a/mobile/android/fenix/app/build.gradle
++++ b/mobile/android/fenix/app/build.gradle
+@@ -317,9 +317,11 @@ androidComponents {
+             // The Google Play Store does not allow multiple APKs for the same app that all have the
+             // same version code. Therefore we need to have different version codes for our ARM and x86
+             // builds.
++            // encriox (W37): the versionName given on the command line, which the root build's ext.versionName,
++            // Gecko's version and channel, otherwise hides from Config.releaseVersionName.
+             def versionName = buildType == 'nightly' ?
+                     "${Config.nightlyVersionName(project)}" :
+-                    "${Config.releaseVersionName(project)}"
++                    (gradle.startParameter.projectProperties.versionName ?: "${Config.releaseVersionName(project)}")
+             project.logger.debug("versionName override: $versionName")
+ 
+             variant.outputs.each { output ->
+-- 
+2.47.3
+
