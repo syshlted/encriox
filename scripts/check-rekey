@@ -34,7 +34,8 @@ since=
 mark() { since=$($adb shell date +%s.%N | tr -d '\r' | sed 's/\(\.[0-9][0-9][0-9]\).*/\1/'); }
 log() { $adb logcat -d -v epoch -T "$since" 2>/dev/null; }
 
-# The centre of the first node of the browser's screen whose text is $1, from a dump of it.
+# The centre of the first node of the browser's screen whose text is $1, from a dump of it. A node with no area is
+# below the fold, not on the screen: Settings' row on the A20 was [0,0][0,0], and a tap there missed it (W37).
 browser_node() {
     $adb shell rm -f /sdcard/encriox-ui.xml
     for _ in 1 2 3; do
@@ -47,8 +48,9 @@ for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
     a = dict(re.findall(r"([\w-]+)=\"([^\"]*)\"", node))
     if a.get("package") == sys.argv[1] and sys.argv[2] in (a.get("text"), a.get("content-desc")):
         x1, y1, x2, y2 = map(int, re.findall(r"\d+", a["bounds"]))
-        print((x1 + x2) // 2, (y1 + y2) // 2)
-        break
+        if x2 > x1 and y2 > y1:
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            break
 ' "$package" "$1"
 }
 tap() {
@@ -105,10 +107,14 @@ echo "== before"; sed 's/^/  /' "$work/before"
 # Asked for as a user asks: Settings, scrolled to the change, and its question answered.
 $adb shell am start -a android.intent.action.VIEW -d "fenix-dev://settings" "$package" >/dev/null
 sleep 4
+# Scrolled in the screen's own measure: a swipe from the G6's points began below the A20's 720×1560 screen (W37).
+# `wm size` gives an override last, where there is one.
+size=$($adb shell wm size | tail -n 1 | sed 's/.*: //' | tr -d '\r')
+width=${size%x*} height=${size#*x}
 found=
 for _ in 1 2 3 4 5 6; do
     if tap "Change the keys of saved data"; then found=1; break; fi
-    $adb shell input swipe 700 2000 700 900 300
+    $adb shell input swipe $((width / 2)) $((height * 3 / 4)) $((width / 2)) $((height / 3)) 300
     sleep 1
 done
 [ -n "$found" ] || fail "Settings shows no change of the keys"
