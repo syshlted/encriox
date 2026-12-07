@@ -1,0 +1,98 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 02:55:16 +0000
+Subject: [PATCH] fix: open encriox from its launcher shortcuts, not Firefox
+
+Fenix's static shortcuts, New tab, New private tab and Passwords, name
+their app's package, which patch 0008 changed without them: the
+release's named org.mozilla.firefox, so that on a phone with Firefox,
+encriox's New tab opened a tab in Firefox, outside the vault. Each now
+names its own build's package (encriox W36).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mobile/android/fenix/app/src/debug/res/xml/shortcuts.xml   | 7 ++++---
+ mobile/android/fenix/app/src/release/res/xml/shortcuts.xml | 7 ++++---
+ 2 files changed, 8 insertions(+), 6 deletions(-)
+
+diff --git a/mobile/android/fenix/app/src/debug/res/xml/shortcuts.xml b/mobile/android/fenix/app/src/debug/res/xml/shortcuts.xml
+index 42f365234c..d65ab6823a 100644
+--- a/mobile/android/fenix/app/src/debug/res/xml/shortcuts.xml
++++ b/mobile/android/fenix/app/src/debug/res/xml/shortcuts.xml
+@@ -4,6 +4,7 @@
+    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+ 
+ <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
++    <!-- encriox (W36): its own package, com.systemhalted.encriox.debug, as patch 0008 makes it; Firefox's would open Firefox. -->
+     <shortcut
+         android:shortcutId="password_manager"
+         android:enabled="true"
+@@ -11,7 +12,7 @@
+         android:shortcutShortLabel="@string/home_screen_shortcut_passwords">
+         <intent
+             android:action="org.mozilla.fenix.OPEN_PASSWORD_MANAGER"
+-            android:targetPackage="org.mozilla.fenix.debug"
++            android:targetPackage="com.systemhalted.encriox.debug"
+             android:targetClass="org.mozilla.fenix.IntentReceiverActivity" />
+     </shortcut>
+     <shortcut
+@@ -21,7 +22,7 @@
+         android:shortcutShortLabel="@string/home_screen_shortcut_open_new_tab_2">
+         <intent
+             android:action="org.mozilla.fenix.OPEN_TAB"
+-            android:targetPackage="org.mozilla.fenix.debug"
++            android:targetPackage="com.systemhalted.encriox.debug"
+             android:targetClass="org.mozilla.fenix.IntentReceiverActivity" />
+     </shortcut>
+     <shortcut
+@@ -31,7 +32,7 @@
+         android:shortcutShortLabel="@string/home_screen_shortcut_open_new_private_tab_2">
+         <intent
+             android:action="org.mozilla.fenix.OPEN_PRIVATE_TAB"
+-            android:targetPackage="org.mozilla.fenix.debug"
++            android:targetPackage="com.systemhalted.encriox.debug"
+             android:targetClass="org.mozilla.fenix.IntentReceiverActivity" />
+     </shortcut>
+ </shortcuts>
+diff --git a/mobile/android/fenix/app/src/release/res/xml/shortcuts.xml b/mobile/android/fenix/app/src/release/res/xml/shortcuts.xml
+index 31d6b91379..1a243e2ae4 100644
+--- a/mobile/android/fenix/app/src/release/res/xml/shortcuts.xml
++++ b/mobile/android/fenix/app/src/release/res/xml/shortcuts.xml
+@@ -4,6 +4,7 @@
+    - file, You can obtain one at http://mozilla.org/MPL/2.0/. -->
+ 
+ <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
++    <!-- encriox (W36): its own package, com.systemhalted.encriox, as patch 0008 makes it; Firefox's would open Firefox. -->
+     <shortcut
+         android:shortcutId="password_manager"
+         android:enabled="true"
+@@ -11,7 +12,7 @@
+         android:shortcutShortLabel="@string/home_screen_shortcut_passwords">
+         <intent
+             android:action="org.mozilla.fenix.OPEN_PASSWORD_MANAGER"
+-            android:targetPackage="org.mozilla.firefox"
++            android:targetPackage="com.systemhalted.encriox"
+             android:targetClass="org.mozilla.fenix.IntentReceiverActivity" />
+     </shortcut>
+     <shortcut
+@@ -21,7 +22,7 @@
+         android:shortcutShortLabel="@string/home_screen_shortcut_open_new_tab_2">
+         <intent
+             android:action="org.mozilla.fenix.OPEN_TAB"
+-            android:targetPackage="org.mozilla.firefox"
++            android:targetPackage="com.systemhalted.encriox"
+             android:targetClass="org.mozilla.fenix.IntentReceiverActivity" />
+     </shortcut>
+     <shortcut
+@@ -31,7 +32,7 @@
+         android:shortcutShortLabel="@string/home_screen_shortcut_open_new_private_tab_2">
+         <intent
+             android:action="org.mozilla.fenix.OPEN_PRIVATE_TAB"
+-            android:targetPackage="org.mozilla.firefox"
++            android:targetPackage="com.systemhalted.encriox"
+             android:targetClass="org.mozilla.fenix.IntentReceiverActivity" />
+     </shortcut>
+ </shortcuts>
+-- 
+2.47.3
+

@@ -30,7 +30,7 @@ This brief is level 1; full records are in `docs/decisions/`.
 
 ## What the series holds
 
-Twenty-eight patches on Firefox 161.0 (W30, W32, W33, W34): stage 3's sealing, encriox's build type and package, its Gecko
+Thirty patches on Firefox 161.0 (W30, W32, W33, W34, W36): stage 3's sealing, encriox's build type and package, its Gecko
 prefs, the spikes' patches that are encriox's, rewritten without the gate, its name, and what the spikes left:
 
 | Patch | What it carries | From the spikes |
@@ -63,9 +63,13 @@ prefs, the spikes' patches that are encriox's, rewritten without the gate, its n
 | 0026 | the strings that name Firefox as the app say encriox, in every locale | none (W34) |
 | 0027 | Mozilla's screens gone: Page summaries, Report broken site, Firefox Suggest, Data collection and the rest | none (W34) |
 | 0028 | a sealed store's key changed at the user's word, at the next start: obfsvfs's `rekey` and Settings' row | none (W34) |
+| 0029 | encriox's logo as its icons, from `scripts/branding`: the launcher's, the app's logo and wordmark, the notification's; no choice of icon, no widget previews of Firefox's | none (W36) |
+| 0030 | the launcher's shortcuts name each build's own package, not Firefox's, which opened Firefox | none (W36) |
 
 **The gate stays in the spikes**, with the loopback server, every tab private, the benches and the StrictMode that
-never kills. **What is still Fenix's**: its icons and wordmark (`ROADMAP.md`, item 6).
+never kills. **What is still Fenix's**: ~~its icons and wordmark~~ the icons of channels encriox does not build,
+nightly's and beta's, and the release's bitmaps of its launcher icon, which the adaptive icon takes the place of
+from Android 8 (W36).
 
 ## Rules that hold here
 
@@ -181,9 +185,10 @@ never kills. **What is still Fenix's**: its icons and wordmark (`ROADMAP.md`, it
 | W33 | Patches 0024 and 0025: Room's databases sealed whole, no Mozilla account; 0014's service stopped after a crash |
 | W34 | Patches 0026 to 0028: Firefox's strings, Mozilla's screens, a store's key changed; `follow`; the rebase measured |
 | W35 | Contract version 4: 0014 renews the browser's lease while it holds the keys; `check-lease` |
+| W36 | Patches 0029 and 0030: the user's logo as the icons, and the shortcuts' package; the site; the logo's licence |
 
 ## Open here
 
 - The rest of `ROADMAP.md`'s item 6: `check-servers` on a phone with network, the other checks, which need a harness
-  or the screens (W33), `follow` run unattended (W34, flag 12), the icons, and the first usable build, signed.
+  or the screens (W33), the icons, from the user's logo (W36), and the first usable build, signed.
 - W26's, W30's, W32's, W33's, W34's and W35's flags.
