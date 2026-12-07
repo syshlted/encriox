@@ -6,6 +6,9 @@
 # A release's signed outputs are copied here from the key machine, and never committed (encri D141).
 signed/
 
+# The signing kits scripts/release/kit.sh makes, the unsigned release with them (W37).
+/build/
+
 # What Hugo writes when it builds the site (W36).
 site/public/
 site/resources/

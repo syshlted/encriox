@@ -1,0 +1,16 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# The certificates a release of encriox is signed with, each as the SHA-256 of the certificate (W37; encri D140,
+# D141). scripts/release/kit.sh copies this file into every signing kit, and the kit's sign.sh refuses to keep a
+# signature by any other key. These are public; the keys are in the superproject's keys/.
+#
+# All three are encriox's own: encriox-app-signing and encriox-transparency, made 2026-11-20 (W17), and
+# encriox-upload, made 2026-12-07 once Google Play had the app (W37). Play signs with encriox-app-signing, given to
+# it through PEPK, which is the certificate encri-api's registry names (encri-api L28).
+#
+# Change a line only in the commit that records why the key changed.
+app-signing=eb4cbe30f00981cdea4989a99790d0b6b03025385278789071746564d1fee14f
+upload=459b68bd657732cad78272ed6c84c9d090850cfe932b0ef2b73bb622dbbcdec7
+transparency=538ceb4960e7bef1ed944a5147a130f228a371f9f4342e7320ac710da196da1b
