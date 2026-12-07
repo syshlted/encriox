@@ -57,6 +57,10 @@ log() { $adb logcat -d -v epoch -T "$since" 2>/dev/null; }
     > "$work/sockets" &
 poller=$!
 
+# A phone asleep starts the browser behind its lock screen, where it never gets the secret: the A20's did (W37). Its
+# keyguard is a swipe, which this dismisses; a secure one waits for its owner.
+$adb shell input keyevent KEYCODE_WAKEUP
+$adb shell wm dismiss-keyguard
 # The notification shade, left open, would cover encri's unlock.
 $adb shell cmd statusbar collapse 2>/dev/null || true
 # The browser's own entry: `monkey` picks any launcher entry, and the debug build's LeakCanary is one.
