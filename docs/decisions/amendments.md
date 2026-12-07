@@ -111,3 +111,6 @@ Each entry corrects a record. Its bold lead names the record possessively ("W1's
   page's address to webcompat.com.
 - **W9's first flag, the rebase's cost** (2026-11-29, W34): measured once, on Firefox 162.0b3: rebased, two of nineteen
   patches and four files of the nine since to resolve by hand, about 15 minutes.
+- **W32's version name, *161.0-1*** (2026-12-07, W37): never built. Firefox's root build sets every project's
+  `ext.versionName` to Gecko's version and channel, which hid `scripts/build`'s `-PversionName`, so each release said
+  *161.0-release*; patch 0033 takes the one given on the command line.

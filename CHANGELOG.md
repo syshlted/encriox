@@ -4,6 +4,15 @@ What happened, newest first. Why is in `docs/decisions/`, and what is next is in
 
 ## Unreleased
 
+### A release for Google Play, and the privacy notice in the app (2026-12-07)
+
+encriox's release is built for Google Play (W37): `scripts/build`'s release makes the APK and the bundle in one run,
+both for 64-bit ARM alone, Gecko's one ABI, so that Play never installs it where it has no Gecko (patch 0032), and
+both named *161.0-1*, which Firefox's own build had hidden behind *161.0-release* (patch 0033).
+`scripts/release/kit.sh` builds them from a commit and packs them, with what signs them, into a kit for the key
+machine, as encri's companions do; encriox has an upload key of its own. About lists encriox's privacy notice, and
+the onboarding opens with encriox's welcome, which links it and says encriox collects nothing (patch 0031).
+
 ### A site, a privacy notice and a logo (2026-12-07)
 
 encriox has a site, `site/`, built with Hugo for GitHub Pages, with a privacy notice of its own: encriox collects

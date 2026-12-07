@@ -8,6 +8,7 @@ paths:
   - "scripts/test-follow"
   - "scripts/mozconfig"
   - "scripts/ci/**"
+  - "scripts/release/**"
   - "scripts/check-*"
   - "config/**"
   - "LICENSE"
@@ -25,12 +26,14 @@ encri-api's client from source (W26, W30). `config/encri-api.pin` names the encr
 debuggable build (W32, W34, W35), and `scripts/build test` runs the series' unit tests. `scripts/follow` follows each
 Firefox release: the series rebased onto the newest tag, which `firefox-release` then names, written out, built and
 tested, stopping at the first thing it cannot do, and taken up again there (W9, W34); `scripts/test-follow` tests it.
-`LICENSE` is here too.
+`scripts/release/kit.sh` builds the release, its APK and its Play bundle, from a clean commit and packs them into a
+kit for the key machine, whose `sign.sh` and `compare-builds.py` are Encri Images' (W37); `config/release-certificates`
+names the three certificates it keeps a signature by. `LICENSE` is here too.
 This brief is level 1; full records are in `docs/decisions/`.
 
 ## What the series holds
 
-Thirty patches on Firefox 161.0 (W30, W32, W33, W34, W36): stage 3's sealing, encriox's build type and package, its Gecko
+Thirty-three patches on Firefox 161.0 (W30, W32, W33, W34, W36, W37): stage 3's sealing, encriox's build type and package, its Gecko
 prefs, the spikes' patches that are encriox's, rewritten without the gate, its name, and what the spikes left:
 
 | Patch | What it carries | From the spikes |
@@ -65,6 +68,9 @@ prefs, the spikes' patches that are encriox's, rewritten without the gate, its n
 | 0028 | a sealed store's key changed at the user's word, at the next start: obfsvfs's `rekey` and Settings' row | none (W34) |
 | 0029 | encriox's logo as its icons, from `scripts/branding`: the launcher's, the app's logo and wordmark, the notification's; no choice of icon, no widget previews of Firefox's | none (W36) |
 | 0030 | the launcher's shortcuts name each build's own package, not Firefox's, which opened Firefox | none (W36) |
+| 0031 | encriox's own privacy notice in About, and the onboarding's first card its welcome, with the notice alone | none (W37) |
+| 0032 | a run that builds a bundle keeps it and its one APK to the ABI Gecko is built for | none (W37) |
+| 0033 | the release's version name the one `scripts/build` gives, *161.0-1*, not Gecko's *161.0-release* | none (W37) |
 
 **The gate stays in the spikes**, with the loopback server, every tab private, the benches and the StrictMode that
 never kills. **What is still Fenix's**: ~~its icons and wordmark~~ the icons of channels encriox does not build,
@@ -139,7 +145,14 @@ from Android 8 (W36).
   two of its versions there, *Using multiple versions of the Android Gradle plugin*; 162's Fenix has 9.5.1 (W34).
 - **uiautomator finds no window at times**, *null root node*, for seconds on 162's History: a check reads again, up to
   eight times (W34).
-- **The G6 has no network**: Wi-Fi does not join, and `check-servers` refuses it; `check-plaintext` serves its page
+- **Firefox's root build sets every project's `ext.versionName`**, Gecko's version and channel, which hides a
+  `-PversionName` from `project.property`: Fenix's release read *161.0-release* until patch 0033 read the start
+  parameter's (W37).
+- **A Gradle run with a bundle in it builds no APK per ABI**: Fenix turns its ABI splits off for the whole run, and
+  stores native libraries uncompressed, so its one APK is about twice the size of an ABI's (W37).
+- **The G6 has no network**, nor the S9, since 2026-12-04 17:05: the hotspot turns both away at association,
+  *status_code=1*, and never sees their authentication, while the A20, the S24 and bigtab01 join; a restart of the
+  hotspot and a reboot of the S9 changed nothing (2026-12-07). `check-servers` refuses a phone with no network; `check-plaintext` serves its page
   through `adb reverse`, and needs none.
 - **mach makes a virtualenv for each new checkout**, and Firefox 160's requirements ask for pyyaml 6.0.3 under a
   6.0.4 constraint: pip's *ResolutionImpossible* heads the first build's log, and mach goes on without pyyaml's native
@@ -191,4 +204,4 @@ from Android 8 (W36).
 
 - The rest of `ROADMAP.md`'s item 6: `check-servers` on a phone with network, the other checks, which need a harness
   or the screens (W33), the icons, from the user's logo (W36), and the first usable build, signed.
-- W26's, W30's, W32's, W33's and W34's flags; W35's are confirmed.
+- W26's, W30's, W32's, W33's, W34's and W37's flags; W35's are confirmed.

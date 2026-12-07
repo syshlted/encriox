@@ -217,9 +217,13 @@ sources are there, and are not repeated here:
      **made 2026-11-20**, `encriox-app-signing`, with a transparency key of its own, by the suite's key tool, each
      password in its store and seen by no one (the superproject's `keys/`); then ~~its entry in encri-api's registry,
      `registry/com.systemhalted.encriox.app` with a floor (W8, encri D130)~~ **its entry written 2026-11-27**, encri-api's
-     L28, on the branch `registry-encriox` for the user's review, then encri's pin at a commit with it.
+     L28, on the branch `registry-encriox` for the user's review, then encri's pin at a commit with it. **Its upload
+     key made 2026-12-07** (W37), once Google Play had the app, and `config/release-certificates` naming all three.
    - **The first usable build**, signed, on the S9, the A20 and the S24, the S24's rounds each named to the user
      first (W17, flag 1), and used for some days. Then a signed build at every Firefox release, every two weeks.
+     **A kit for it, 2026-12-07 (W37)**: `scripts/release/kit.sh` builds the APK and the Play bundle from a commit
+     and packs them to be signed on the key machine. Owed: the signing there, `sign.sh --verify` here, the bundle on
+     Play's internal testing track with `encriox-app-signing` given through PEPK, and the APK on the phones.
 7. **A lease per app** (encri D150, encri-api L29), added 2026-12-01, first in the suite's queue. Each app unlocks
    the vault for itself, and its use keeps its lease. encriox reads its key at start and nothing after, so its lease
    would lapse after its length, 15 minutes unless it asks for longer, and the browser would close as at a lock (W20).
@@ -262,8 +266,9 @@ sources are there, and are not repeated here:
   ~~Owed: `master` made GitHub's default branch, and `main` deleted, whose `LICENSE` is this one byte for byte.~~
   **Done 2026-11-26**, on the user's word: `master` is the only branch there.
 - **A privacy notice**, which Google Play asks of every app, and a site to hold it (W34, flags 6 and 8): **written
-  2026-12-07 (W36)**, `site/`, **and published the same day**, at https://syshlted.github.io/encriox/; owed, the
-  onboarding's and About's links to it, with `check-servers` on a phone with network before a release relies on it.
+  2026-12-07 (W36)**, `site/`, **and published the same day**, at https://syshlted.github.io/encriox/; ~~owed, the
+  onboarding's and About's links to it~~ **linked from About and the onboarding the same day (W37, patch 0031)**;
+  owed, `check-servers` on a phone with network before a release relies on it.
 - ~~**How encriox keeps its own key**: a document in the vault, as the spike does (W6, flag 1), the same wrapped by a
   Keystore key of its own, or wrapped by encri for its package, which is a change to the contract
   (`open-questions.md`).~~ **A hidden document in the vault, `.encriox.key`, for now (W10).**
