@@ -18,6 +18,7 @@
 # under outputs/bundle/release/: with a bundle built, Fenix makes one APK, not one per ABI, and patch 0032 keeps both
 # to the ABI Gecko is built for. `test` runs the
 # series' unit tests, Android Components' that it changes, and fails where their results say a test failed.
+# ENCRIOX_TARGET builds for another ABI than arm64's, in obj-encriox-<target> (scripts/mozconfig; W37).
 # Run no other Gradle build in the suite at the same time: this one includes encri-api, as the companions' do.
 set -eu
 
@@ -34,7 +35,8 @@ case $type in
     test) task=:components:support-utils:testDebugUnitTest ;;
     *) echo "usage: build <firefox checkout> [debug | release | test]" >&2; exit 2 ;;
 esac
-results="$firefox/obj-encriox/gradle/build/mobile/android/android-components/components/support/utils/test-results"
+objdir=obj-encriox${ENCRIOX_TARGET:+-$ENCRIOX_TARGET}
+results="$firefox/$objdir/gradle/build/mobile/android/android-components/components/support/utils/test-results"
 
 git -C "$firefox" merge-base --is-ancestor "$FIREFOX_COMMIT" HEAD 2>/dev/null ||
     { echo "build: $firefox is not built on $FIREFOX_TAG, $FIREFOX_COMMIT (firefox-release)" >&2; exit 1; }
@@ -62,11 +64,14 @@ mkdir -p "$MOZBUILD_STATE_PATH"
 export PATH="$MOZBUILD_STATE_PATH/rustc/bin:$PATH"
 
 cd "$firefox"
+# Gradle keeps the objdir mach named, keyed on the mozconfig's text, which is one for every ENCRIOX_TARGET: an arm64
+# build went to the x86_64 objdir an earlier build had cached (W37). It is asked again, in a second or two.
+rm -rf .gradle/mach-environment-cache
 ./mach --no-interactive build
 # AGP's incremental merge of Java resources fails, "Unknown file: com/sun/jna/…", once Fenix's classpath has changed
 # since the last build, as encri-client's coming did (W30): it merges them again, whole, in seconds.
-rm -rf obj-encriox/gradle/build/mobile/android/fenix/app/intermediates/merged_java_res \
-    obj-encriox/gradle/build/mobile/android/fenix/app/intermediates/incremental/*-mergeJavaRes
+rm -rf "$objdir"/gradle/build/mobile/android/fenix/app/intermediates/merged_java_res \
+    "$objdir"/gradle/build/mobile/android/fenix/app/intermediates/incremental/*-mergeJavaRes
 # From the root build, where :geckoview is a project, so that Android Components takes this checkout's GeckoView.
 # shellcheck disable=SC2086 # $task is a task and its flags.
 # The last run's results go first, so that only this run's are read.

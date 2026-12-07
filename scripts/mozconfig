@@ -5,8 +5,9 @@
 # encriox's mach configuration: Gecko and application-services compiled from the checkout, and Fenix built against
 # them, as the stage 3 spike's is (W13, W21).
 ac_add_options --enable-project=mobile/android
-# arm64 alone, as every test phone is (W17, flag 3).
-ac_add_options --target=aarch64-linux-android
+# arm64 alone, as every test phone is (W17, flag 3). ENCRIOX_TARGET names another, x86_64-linux-android for Waydroid
+# on bigtab01, built in an objdir of its own beside the arm64 one (W37).
+ac_add_options --target=${ENCRIOX_TARGET:-aarch64-linux-android}
 # Fenix alone of the Android projects, so that Gradle configures nothing else.
 ac_add_options --enable-android-subproject=fenix
 # mach's own SDK, so that the suite's SDK, which is encri's toolchain, is left as it is
@@ -21,4 +22,4 @@ ac_add_options --disable-debug-symbols
 # `third_party/application-services`, against Gecko's NSS, so that its databases can be sealed (W21); Gradle then takes
 # its components as projects of the build.
 ac_add_options --enable-appservices-in-tree
-mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-encriox
+mk_add_options MOZ_OBJDIR=@TOPSRCDIR@/obj-encriox${ENCRIOX_TARGET:+-$ENCRIOX_TARGET}

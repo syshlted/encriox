@@ -66,6 +66,8 @@ trap 'rm -rf -- "$WORK" ${STAGE:+"$STAGE"}' EXIT
 # --- the build ------------------------------------------------------------------------------------------------------
 OUTPUTS=$FIREFOX/obj-encriox/gradle/build/mobile/android/fenix/app/outputs
 touch "$WORK/start"
+# The release is arm64's, the one ABI the bundle is for, whatever builds the environment names (W37).
+unset ENCRIOX_TARGET
 echo "== building encriox's release from $COMMIT"
 "$REPO/scripts/build" "$FIREFOX" release > "$WORK/build.log" 2>&1
 s=$?
