@@ -1,0 +1,52 @@
+/* This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/. */
+
+/* The logo's own ink and paper (branding/README.md). */
+:root {
+  --paper: #fcf8f0;
+  --ink: #32312c;
+  --muted: #5f5c54;
+  --rule: #e4ddd0;
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #1d1c19;
+    --ink: #ece7dc;
+    --muted: #b3ada1;
+    --rule: #3a3832;
+  }
+}
+
+body {
+  margin: 0 auto;
+  max-width: 42rem;
+  padding: 1.5rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 1.0625rem/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+a { color: inherit; text-underline-offset: 0.15em; }
+
+header, footer { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; justify-content: space-between; }
+header { padding-bottom: 1rem; border-bottom: 1px solid var(--rule); }
+nav a { margin-left: 1rem; }
+
+.brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 600; text-decoration: none; }
+
+/* The ink is dark: on a dark page the logo keeps its paper, a disc behind the globe. */
+.logo { border-radius: 50%; background: #fcf8f0; }
+.brand .logo { width: 2rem; height: 2rem; }
+
+.hero { text-align: center; padding: 2rem 0 1rem; }
+.hero .logo { width: 12rem; height: 12rem; }
+.hero h1 { margin: 0.75rem 0 0; font-size: 2.5rem; }
+.lead { font-size: 1.25rem; color: var(--muted); }
+
+h2 { margin-top: 2rem; font-size: 1.25rem; }
+
+footer { display: block; margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--muted);
+  font-size: 0.875rem; }

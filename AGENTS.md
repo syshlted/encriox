@@ -58,6 +58,7 @@ what is next.
 |---|---|
 | `encriox.md` | encriox's own build: `firefox-release`, `patches/`, `scripts/fetch`, `build` and `mozconfig`, the encri-api pin and `scripts/ci/encri-api`, its checks `scripts/check-*`, and `LICENSE` |
 | `spike.md` | the spikes, stages 1 to 3, `scripts/spike/**` |
+| `site.md` | encriox's site, `site/`, on GitHub Pages through `.github/`, and its logo, `branding/` |
 
 ## Hard constraints
 

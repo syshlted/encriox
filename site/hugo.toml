@@ -1,0 +1,23 @@
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
+# encriox's site, on GitHub Pages (W36), built by .github/workflows/site.yml. To read it here:
+# `hugo server --source site`.
+baseURL = "https://syshlted.github.io/encriox/"
+languageCode = "en"
+title = "encriox"
+disableKinds = ["taxonomy", "term", "RSS"]
+
+[params]
+description = "A web browser for Android that keeps what it stores in your encri vault."
+repository = "https://github.com/syshlted/encriox"
+
+# The logo is branding/'s, and only it: the artwork and its README stay out of the site.
+[[module.mounts]]
+source = "assets"
+target = "assets"
+[[module.mounts]]
+source = "../branding"
+target = "assets"
+includeFiles = "encriox.svg"

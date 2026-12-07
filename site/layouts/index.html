@@ -1,0 +1,11 @@
+{{ define "main" }}
+{{- /* This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at https://mozilla.org/MPL/2.0/. */ -}}
+<div class="hero">
+  <img class="logo" src="{{ (resources.Get "encriox.svg").RelPermalink }}" alt="encriox's logo: an ox on a globe">
+  <h1>encriox</h1>
+  <p class="lead">{{ site.Params.description }}</p>
+</div>
+{{ .Content }}
+{{ end }}

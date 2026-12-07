@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<!-- This Source Code Form is subject to the terms of the Mozilla Public
+   - License, v. 2.0. If a copy of the MPL was not distributed with this
+   - file, You can obtain one at https://mozilla.org/MPL/2.0/. -->
+<html lang="{{ site.LanguageCode }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ if .IsHome }}{{ site.Title }}{{ else }}{{ .Title }} · {{ site.Title }}{{ end }}</title>
+<meta name="description" content="{{ .Description | default site.Params.description }}">
+{{- $logo := resources.Get "encriox.svg" }}
+<link rel="icon" href="{{ $logo.RelPermalink }}" type="image/svg+xml">
+{{- $css := resources.Get "style.css" | minify | fingerprint }}
+<link rel="stylesheet" href="{{ $css.RelPermalink }}">
+</head>
+<body>
+<header>
+  <a class="brand" href="{{ "" | relURL }}"><img class="logo" src="{{ $logo.RelPermalink }}" alt=""><span>encriox</span></a>
+  <nav><a href="{{ "privacy/" | relURL }}">Privacy</a> <a href="{{ site.Params.repository }}">Source</a></nav>
+</header>
+<main>
+{{ block "main" . }}{{ end }}
+</main>
+<footer>
+  <p>encriox is built from Firefox's source code. It is not made or endorsed by Mozilla. Firefox is a trademark of
+  the Mozilla Foundation in the U.S. and other countries.</p>
+  <p>encriox's code is under the <a href="https://mozilla.org/MPL/2.0/">MPL-2.0</a>; its logo, by SystemHalted, under
+  <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a>.
+  <a href="{{ "privacy/" | relURL }}">Privacy notice</a> ·
+  <a href="{{ site.Params.repository }}/issues">Report a problem</a></p>
+</footer>
+</body>
+</html>
