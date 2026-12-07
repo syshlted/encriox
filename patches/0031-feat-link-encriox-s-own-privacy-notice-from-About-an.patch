@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 19:57:34 +0000
+Subject: [PATCH] feat: link encriox's own privacy notice from About and the
+ onboarding
+
+W34 took Mozilla's privacy notice away, which is not encriox's, and
+W36 published encriox's own, at https://syshlted.github.io/encriox/privacy/.
+About lists it again, as "Privacy notice", beside the crashes; and the
+onboarding's first card is encriox's welcome again, with one line, that
+encriox collects nothing and that its notice says what it connects to
+and why, whose link opens encriox's notice whatever URL a card is given.
+Neither Mozilla's terms nor its data choices come back: a line with no
+text is left out, and the card shows encriox's logo, not Firefox's
+artwork. The title and the line are English in every locale.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ mobile/android/fenix/app/onboarding.fml.yaml  | 10 ++---
+ ...ultOnboardingTermsOfServiceEventHandler.kt |  7 +---
+ .../fenix/onboarding/view/OnboardingMapper.kt |  6 +--
+ .../view/TermsOfServiceOnboardingPage.kt      | 37 +++++++++++--------
+ .../mozilla/fenix/settings/SupportUtils.kt    |  3 ++
+ .../fenix/settings/about/AboutFragment.kt     |  7 +++-
+ .../src/main/res/values/static_strings.xml    |  5 +++
+ ...nboardingTermsOfServiceEventHandlerTest.kt |  4 +-
+ 8 files changed, 47 insertions(+), 32 deletions(-)
+
+diff --git a/mobile/android/fenix/app/onboarding.fml.yaml b/mobile/android/fenix/app/onboarding.fml.yaml
+index 3666e564b7..fecf8fe1f5 100644
+--- a/mobile/android/fenix/app/onboarding.fml.yaml
++++ b/mobile/android/fenix/app/onboarding.fml.yaml
+@@ -24,18 +24,16 @@ features:
+             terms-of-service:
+               card-type: terms-of-service
+               ordering: 1
+-              title: onboarding_welcome_to_firefox
++              # encriox (W36): its welcome, with its own privacy notice, and neither Mozilla's terms nor its data
++              # choices.
++              title: encriox_onboarding_welcome
+               image-res: nova_onboarding_tou
+               primary-button-label: nova_onboarding_continue_button
+               extra-data:
+                 term-of-service-data:
+                   subheader-one-text: nova_onboarding_tou_subtitle
+-                  line-one-text: nova_onboarding_tou_body_line_1
+-                  line-one-link-text: nova_onboarding_tou_body_line_1_link_text
+-                  line-two-text: nova_onboarding_tou_body_line_2
++                  line-two-text: encriox_onboarding_privacy
+                   line-two-link-text: nova_onboarding_tou_body_line_2_link_text
+-                  line-three-text: nova_onboarding_tou_body_line_3
+-                  line-three-link-text: nova_onboarding_tou_body_line_3_link_text
+ 
+             default-browser:
+               card-type: default-browser
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/DefaultOnboardingTermsOfServiceEventHandler.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/DefaultOnboardingTermsOfServiceEventHandler.kt
+index 3ed69d2fb1..b6d38b68ab 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/DefaultOnboardingTermsOfServiceEventHandler.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/DefaultOnboardingTermsOfServiceEventHandler.kt
+@@ -31,11 +31,8 @@ class DefaultOnboardingTermsOfServiceEventHandler(
+ 
+     override fun onPrivacyNoticeLinkClicked(url: String) {
+         telemetryRecorder.onTermsOfServicePrivacyNoticeLinkClick()
+-        openLink(
+-            url.trim().ifNullOrEmpty {
+-                SupportUtils.getMozillaPageUrl(SupportUtils.MozillaPage.PRIVACY_NOTICE)
+-            }
+-        )
++        // encriox (W36): its own notice, whatever URL a card was given.
++        openLink(SupportUtils.ENCRIOX_PRIVACY_NOTICE_URL)
+     }
+ 
+     override fun onManagePrivacyPreferencesLinkClicked() {
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt
+index dd2f0b6ca8..8379878a77 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/OnboardingMapper.kt
+@@ -79,9 +79,9 @@ private fun OnboardingCardData.isCardEnabled(showDefaultBrowserPage: Boolean): B
+         OnboardingCardType.DEFAULT_BROWSER -> enabled && showDefaultBrowserPage
+         // encriox (W17's decision 3): no Mozilla account to sign in to.
+         OnboardingCardType.SYNC_SIGN_IN -> false
+-        // encriox (W34): Mozilla's terms and privacy notice are not encriox's, which sends Mozilla nothing, nor asks
+-        // for marketing data.
+-        OnboardingCardType.TERMS_OF_SERVICE, OnboardingCardType.MARKETING_DATA -> false
++        // encriox (W34): no marketing data asked for. The terms card is encriox's welcome, with its own privacy
++        // notice alone (W36; onboarding.fml.yaml).
++        OnboardingCardType.MARKETING_DATA -> false
+         else -> enabled
+     }
+ 
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/TermsOfServiceOnboardingPage.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/TermsOfServiceOnboardingPage.kt
+index 820ca8fc45..bff8e741c6 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/TermsOfServiceOnboardingPage.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/onboarding/view/TermsOfServiceOnboardingPage.kt
+@@ -49,10 +49,8 @@ private val TOU_IMAGE_HEIGHT = 176.dp
+ private val TOU_IMAGE_HEIGHT_SMALL_DEVICE = 130.dp
+ 
+ private val kitImageResources =
+-    listOf(
+-        R.drawable.nova_onboarding_tou,
+-        R.drawable.nova_onboarding_tou_2,
+-    )
++    // encriox (W36): its logo, not Firefox's artwork.
++    listOf(R.drawable.ic_firefox)
+ 
+ /**
+  * A Composable for displaying the terms of service onboarding page content.
+@@ -194,6 +192,7 @@ private fun BodyText(
+     eventHandler: OnboardingTermsOfServiceEventHandler,
+ ) {
+     with(termsOfService) {
++        // encriox (W36): a line with no text is left out.
+         Column(modifier = Modifier.padding(horizontal = FirefoxTheme.layout.space.static100)) {
+             val bodyOneLinkState =
+                 LinkTextState(
+@@ -201,10 +200,12 @@ private fun BodyText(
+                     url = lineOneLinkUrl,
+                     onClick = hapticOnLinkClick(eventHandler::onTermsOfServiceLinkClicked),
+                 )
+-            BodyLinkText(
+-                lineOneText.updateFirstPlaceholder(lineOneLinkText),
+-                bodyOneLinkState,
+-            )
++            if (lineOneText.isNotBlank()) {
++                BodyLinkText(
++                    lineOneText.updateFirstPlaceholder(lineOneLinkText),
++                    bodyOneLinkState,
++                )
++            }
+ 
+             val bodyTwoLinkState =
+                 LinkTextState(
+@@ -212,10 +213,12 @@ private fun BodyText(
+                     url = lineTwoLinkUrl,
+                     onClick = hapticOnLinkClick(eventHandler::onPrivacyNoticeLinkClicked),
+                 )
+-            BodyLinkText(
+-                lineTwoText.updateFirstPlaceholder(lineTwoLinkText),
+-                bodyTwoLinkState,
+-            )
++            if (lineTwoText.isNotBlank()) {
++                BodyLinkText(
++                    lineTwoText.updateFirstPlaceholder(lineTwoLinkText),
++                    bodyTwoLinkState,
++                )
++            }
+ 
+             val bodyThreeLinkState =
+                 LinkTextState(
+@@ -223,10 +226,12 @@ private fun BodyText(
+                     url = "", // No URL
+                     onClick = hapticOnLinkClick { eventHandler.onManagePrivacyPreferencesLinkClicked() },
+                 )
+-            BodyLinkText(
+-                lineThreeText.updateFirstPlaceholder(lineThreeLinkText),
+-                bodyThreeLinkState,
+-            )
++            if (lineThreeText.isNotBlank()) {
++                BodyLinkText(
++                    lineThreeText.updateFirstPlaceholder(lineThreeLinkText),
++                    bodyThreeLinkState,
++                )
++            }
+         }
+     }
+ }
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SupportUtils.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SupportUtils.kt
+index 73e8b7f32e..2f0ad36f52 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SupportUtils.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/SupportUtils.kt
+@@ -83,6 +83,9 @@ object SupportUtils {
+         CLOUD_SUPPORTED_FEATURES("accessing-cloud-supported-features-firefox"),
+     }
+ 
++    // encriox W36: encriox's own privacy notice, on its site, in place of Mozilla's.
++    const val ENCRIOX_PRIVACY_NOTICE_URL = "https://syshlted.github.io/encriox/privacy/"
++
+     enum class MozillaPage(internal val path: String) {
+         PRIVACY_NOTICE("privacy/firefox/"),
+         PRIVACY_NOTICE_UPDATE("${PRIVACY_NOTICE.path}update/"),
+diff --git a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt
+index 0377c4a445..3713ccec52 100644
+--- a/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt
++++ b/mobile/android/fenix/app/src/main/java/org/mozilla/fenix/settings/about/AboutFragment.kt
+@@ -207,12 +207,17 @@ class AboutFragment(private val toastHandler: ToastHandler = DefaultToastHandler
+     }
+ 
+     private fun populateAboutList(): List<AboutPageItem> {
+-        // encriox (W34): not Mozilla's release notes, support, privacy notice or rights, which are Firefox's.
++        // encriox (W34): not Mozilla's release notes, support, privacy notice or rights, which are Firefox's; its
++        // own privacy notice instead (W36).
+         return listOf(
+             AboutPageItem(
+                 AboutItem.Crashes,
+                 getString(R.string.about_crashes),
+             ),
++            AboutPageItem(
++                AboutItem.ExternalLink(PRIVACY_NOTICE, SupportUtils.ENCRIOX_PRIVACY_NOTICE_URL),
++                getString(R.string.about_privacy_notice),
++            ),
+             AboutPageItem(
+                 AboutItem.ExternalLink(LICENSING_INFO, ABOUT_LICENSE_URL),
+                 getString(R.string.about_licensing_information),
+diff --git a/mobile/android/fenix/app/src/main/res/values/static_strings.xml b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+index 8c8cf0db6f..b4b4fb03cf 100644
+--- a/mobile/android/fenix/app/src/main/res/values/static_strings.xml
++++ b/mobile/android/fenix/app/src/main/res/values/static_strings.xml
+@@ -22,6 +22,11 @@
+     <!-- encriox W9, W18: the About screen's word on what encriox is to Mozilla, in place of Fenix's "produced by
+        - Mozilla", in every locale. %1$s is the app's name. -->
+     <string name="encriox_about_content" translatable="false" tools:ignore="BrandUsage">%1$s is built on Firefox, Mozilla’s browser. It is not made, supported or endorsed by Mozilla.</string>
++    <!-- encriox W36: the onboarding's first card, its welcome, in place of Firefox's. -->
++    <string name="encriox_onboarding_welcome" translatable="false">Welcome to encriox</string>
++    <!-- encriox W36: the welcome's line on privacy. %1$s is a link to encriox's privacy notice, whose text is
++       - nova_onboarding_tou_body_line_2_link_text (“Privacy Notice”). -->
++    <string name="encriox_onboarding_privacy" translatable="false">encriox collects nothing about you. Its %1$s says what it connects to, and why.</string>
+     <!-- encriox W9: the About screen's line naming the Firefox release encriox is built on, beside the GeckoView line.
+        - %1$s is its version, %2$s its tag and %3$s the tag's commit. -->
+     <string name="encriox_about_firefox" translatable="false" tools:ignore="BrandUsage">Firefox: %1$s (%2$s, %3$s)</string>
+diff --git a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/onboarding/DefaultOnboardingTermsOfServiceEventHandlerTest.kt b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/onboarding/DefaultOnboardingTermsOfServiceEventHandlerTest.kt
+index b5c0f7f0b8..a19649ad97 100644
+--- a/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/onboarding/DefaultOnboardingTermsOfServiceEventHandlerTest.kt
++++ b/mobile/android/fenix/app/src/test/java/org/mozilla/fenix/onboarding/DefaultOnboardingTermsOfServiceEventHandlerTest.kt
+@@ -12,6 +12,7 @@ import org.junit.Assert.assertTrue
+ import org.junit.Before
+ import org.junit.Test
+ import org.junit.runner.RunWith
++import org.mozilla.fenix.settings.SupportUtils
+ import org.mozilla.fenix.utils.Settings
+ import org.robolectric.RobolectricTestRunner
+ 
+@@ -69,7 +70,8 @@ class DefaultOnboardingTermsOfServiceEventHandlerTest {
+         verify {
+             telemetryRecorder.onTermsOfServicePrivacyNoticeLinkClick()
+         }
+-        assertEquals(url, openLinkUrl)
++        // encriox (W36): its own notice, whatever URL the card gave.
++        assertEquals(SupportUtils.ENCRIOX_PRIVACY_NOTICE_URL, openLinkUrl)
+     }
+ 
+     @Test
+-- 
+2.47.3
+
