@@ -260,10 +260,10 @@ sources are there, and are not repeated here:
   2026-11-20**, `syshlted/encriox` on GitHub, public, holding only GitHub's first commit of `LICENSE` on `main`.
   ~~This repository's history is not pushed yet~~ **Pushed 2026-11-26**, as `master` (`AGENTS.md`), beside `main`.
   ~~Owed: `master` made GitHub's default branch, and `main` deleted, whose `LICENSE` is this one byte for byte.~~
-- **A privacy notice**, which Google Play asks of every app, and a site to hold it (W34, flags 6 and 8): **written
-  2026-12-07 (W36)**, `site/`, for GitHub Pages; owed, the user's reading, the push and Pages turned on, and the
-  onboarding's and About's links to it, with `check-servers` on a phone with network before a release relies on it.
   **Done 2026-11-26**, on the user's word: `master` is the only branch there.
+- **A privacy notice**, which Google Play asks of every app, and a site to hold it (W34, flags 6 and 8): **written
+  2026-12-07 (W36)**, `site/`, **and published the same day**, at https://syshlted.github.io/encriox/; owed, the
+  onboarding's and About's links to it, with `check-servers` on a phone with network before a release relies on it.
 - ~~**How encriox keeps its own key**: a document in the vault, as the spike does (W6, flag 1), the same wrapped by a
   Keystore key of its own, or wrapped by encri for its package, which is a change to the contract
   (`open-questions.md`).~~ **A hidden document in the vault, `.encriox.key`, for now (W10).**

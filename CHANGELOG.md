@@ -11,7 +11,7 @@ nothing, and the notice says what the browser contacts and why (W36). Its logo i
 globe, traced into `branding/encriox.svg`, and licensed under CC BY-SA 4.0: it is the app's icon too, on the
 launcher, inside the app and in its notification, beside the name, and Fenix's choice of Firefox's icons is gone
 (patch 0029). The launcher's shortcuts, *New tab* among them, named Firefox's package and so opened Firefox; they
-open encriox (patch 0030). Not yet published.
+open encriox (patch 0030). The site is published, at https://syshlted.github.io/encriox/.
 
 ### A lease of its own, on encri-api's contract version 4 (2026-12-06)
 

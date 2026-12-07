@@ -1,8 +1,8 @@
 # W36 — encriox has a site on GitHub Pages, built with Hugo, a privacy notice of its own, and a logo under CC BY-SA 4.0, which is its icon
 
 *2026-12-07 · accepted on the user's word (below). **Answers W34's flags 6, 8 and 9**, and **amends W2**: the logo is
-not MPL-2.0. Patches 0029, the logo as the app's icons, and 0030, the shortcuts' package. Built and not yet pushed:
-the user reads it first. **Flagged for veto on eleven points** (below), **2 confirmed 2026-12-07**.*
+not MPL-2.0. Patches 0029, the logo as the app's icons, and 0030, the shortcuts' package. Published 2026-12-07,
+once the user had read it. **Flagged for veto on eleven points** (below), **2 confirmed 2026-12-07**.*
 
 #### What the user decided
 
@@ -34,7 +34,7 @@ the user reads it first. **Flagged for veto on eleven points** (below), **2 conf
 3. **The site is `site/`**, Hugo with no theme: a home page, the notice, three layouts, a stylesheet in the logo's ink
    and paper. `.github/workflows/site.yml` builds it with Hugo 0.131.0, Debian 13's, checked against the release's
    checksum, and deploys it to GitHub Pages, its actions pinned to commits as the companions' are: at
-   https://syshlted.github.io/encriox/, once Pages is turned on with GitHub Actions as its source.
+   https://syshlted.github.io/encriox/, Pages taking GitHub Actions as its source.
 4. **The logo is `branding/encriox.svg`**, traced with potrace from the artwork, `branding/encriox-artwork.jpg`, kept
    beside it; the site mounts the SVG alone. **Both are CC BY-SA 4.0, by SystemHalted**, where W2 made every file
    MPL-2.0: W2 allowed an added file another licence, and the licence grants no right to the logo as a mark.
@@ -81,7 +81,8 @@ the user reads it first. **Flagged for veto on eleven points** (below), **2 conf
 - **The trace**, rendered at 512 pixels beside the artwork: the same lines and the ox's horn, eye and mouth, one path.
 - **The site**: three pages built in 6 ms; every link within it reaches a file. **Not seen in a browser here**:
   headless Chromium's renderer crashes in this machine's sandbox, so the user reads it with `hugo server`.
-
+- **The site published**: the push's run of the workflow built and deployed it in 35 seconds, and the home page, the
+  notice, the logo and the stylesheet each answer 200 at https://syshlted.github.io/encriox/.
 - **The icons**: the debug build, with patch 0029, in 4 minutes 33 seconds; in the G6's launcher, the logo on the
   debug build's purple, whole within LG's mask. **Not seen**: the logo and the wordmark inside the app, behind
   encri's unlock, which the G6's vault needs its owner for.
@@ -116,7 +117,6 @@ the user reads it first. **Flagged for veto on eleven points** (below), **2 conf
 
 #### Owed
 
-- **The site pushed, and Pages turned on**, once the user has read it.
 - **The logo and the wordmark seen inside the app**, on the home screen, About and an unlock screen, light, dark
   and private, with the G6's owner to unlock.
 - **`check-servers` on a phone with network** (W32): the notice says what encriox is configured to contact, not what
