@@ -30,8 +30,10 @@ type=${2:-debug}
 case $type in
     debug) task=fenix:assembleDebug ;;
     # Unsigned: Fenix's release template signs with the debug key unless told not to. Its version name is the
-    # release's and encriox's count, 161.0-1; its version code Fenix's, from the build's time (W17's decision 5).
-    release) task="fenix:assembleRelease fenix:bundleRelease -PdisableDebugSigning -PversionName=$(cat "$firefox/mobile/android/version.txt")-$ENCRIOX_RELEASE" ;;
+    # release's and encriox's count, 161.0-1; its version code Fenix's, from the build's time (W17's decision 5),
+    # which Fenix reads once in a daemon's life: a daemon of its own, configured afresh, so that the hour is this
+    # build's and not an earlier one's (W37).
+    release) task="--no-daemon --no-configuration-cache fenix:assembleRelease fenix:bundleRelease -PdisableDebugSigning -PversionName=$(cat "$firefox/mobile/android/version.txt")-$ENCRIOX_RELEASE" ;;
     test) task=:components:support-utils:testDebugUnitTest ;;
     *) echo "usage: build <firefox checkout> [debug | release | test]" >&2; exit 2 ;;
 esac

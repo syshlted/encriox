@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jeremy Melanson <1080872+zish@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 22:37:33 +0000
+Subject: [PATCH] fix: regenerate Nimbus's features when an included FML file
+ changes
+
+The Nimbus Gradle plugin's features task took the manifest and other
+repositories' files as its inputs, not the files the manifest
+includes, though its generator reads them: patch 0031's change to
+onboarding.fml.yaml left the task up to date, and encriox's release
+showed Mozilla's terms card, its text as Firefox's. Every FML file
+beside the manifest is an input of the task.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../appservices/tooling/nimbus/NimbusFeaturesTask.kt        | 6 ++++++
+ .../appservices/tooling/nimbus/NimbusGradlePlugin.kt        | 2 ++
+ 2 files changed, 8 insertions(+)
+
+diff --git a/mobile/android/gradle/plugins/nimbus-gradle-plugin/src/main/kotlin/org/mozilla/appservices/tooling/nimbus/NimbusFeaturesTask.kt b/mobile/android/gradle/plugins/nimbus-gradle-plugin/src/main/kotlin/org/mozilla/appservices/tooling/nimbus/NimbusFeaturesTask.kt
+index ad5cd25403..5b3af280da 100644
+--- a/mobile/android/gradle/plugins/nimbus-gradle-plugin/src/main/kotlin/org/mozilla/appservices/tooling/nimbus/NimbusFeaturesTask.kt
++++ b/mobile/android/gradle/plugins/nimbus-gradle-plugin/src/main/kotlin/org/mozilla/appservices/tooling/nimbus/NimbusFeaturesTask.kt
+@@ -28,6 +28,12 @@ abstract class NimbusFeaturesTask : NimbusFmlCommandTask(), NimbusTask {
+     @get:PathSensitive(PathSensitivity.RELATIVE)
+     abstract override val repoFiles: ConfigurableFileCollection
+ 
++    // encriox (its W37): the FML files the manifest includes, which the generator reads and Gradle did not: a change
++    // to onboarding.fml.yaml alone left the task up to date, and the app with the cards it had.
++    @get:InputFiles
++    @get:PathSensitive(PathSensitivity.RELATIVE)
++    abstract val includedFiles: ConfigurableFileCollection
++
+     @get:Input
+     abstract val channel: Property<String>
+ 
+diff --git a/mobile/android/gradle/plugins/nimbus-gradle-plugin/src/main/kotlin/org/mozilla/appservices/tooling/nimbus/NimbusGradlePlugin.kt b/mobile/android/gradle/plugins/nimbus-gradle-plugin/src/main/kotlin/org/mozilla/appservices/tooling/nimbus/NimbusGradlePlugin.kt
+index e6f596b27a..68965abb93 100644
+--- a/mobile/android/gradle/plugins/nimbus-gradle-plugin/src/main/kotlin/org/mozilla/appservices/tooling/nimbus/NimbusGradlePlugin.kt
++++ b/mobile/android/gradle/plugins/nimbus-gradle-plugin/src/main/kotlin/org/mozilla/appservices/tooling/nimbus/NimbusGradlePlugin.kt
+@@ -181,6 +181,8 @@ class NimbusPlugin : Plugin<Project> {
+                 }
+ 
+                 configureCommonTaskProperties(this, project, "features${variant.name.replaceFirstChar { it.uppercase() }}")
++                // encriox (its W37): every FML file beside the manifest, where its includes are.
++                includedFiles.from(project.fileTree(inputFile.get().asFile.parentFile) { include("*.fml.yaml") })
+                 val extension = project.extensions.getByType(NimbusPluginExtension::class.java)
+                 channel.set(extension.channels.getting(variant.name).orElse(variant.name))
+                 outputDir.set(project.layout.buildDirectory.dir("generated/source/nimbus/${variant.name}/kotlin"))
+-- 
+2.47.3
+

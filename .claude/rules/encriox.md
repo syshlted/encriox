@@ -34,7 +34,7 @@ This brief is level 1; full records are in `docs/decisions/`.
 
 ## What the series holds
 
-Thirty-four patches on Firefox 161.0 (W30, W32, W33, W34, W36, W37): stage 3's sealing, encriox's build type and package, its Gecko
+Thirty-five patches on Firefox 161.0 (W30, W32, W33, W34, W36, W37): stage 3's sealing, encriox's build type and package, its Gecko
 prefs, the spikes' patches that are encriox's, rewritten without the gate, its name, and what the spikes left:
 
 | Patch | What it carries | From the spikes |
@@ -73,6 +73,7 @@ prefs, the spikes' patches that are encriox's, rewritten without the gate, its n
 | 0032 | a run that builds a bundle keeps it and its one APK to the ABI Gecko is built for | none (W37) |
 | 0033 | the release's version name the one `scripts/build` gives, *161.0-1*, not Gecko's *161.0-release* | none (W37) |
 | 0034 | the Merino manifest read without its icons, so that no site's icon comes from Mozilla's image CDN | none (W37) |
+| 0035 | Nimbus's features task reads the FML files its manifest includes, so that a change to one is built | none (W37) |
 
 **The gate stays in the spikes**, with the loopback server, every tab private, the benches and the StrictMode that
 never kills. **What is still Fenix's**: ~~its icons and wordmark~~ the icons of channels encriox does not build,
@@ -153,6 +154,11 @@ from Android 8 (W36).
 - **Android Components' icons take a popular site's icon from Mozilla's image CDN**, from the Merino manifest Fenix
   ships, before the site's own, and its home shows popular sites with them: no service of Mozilla's is asked, so
   turning them off missed it, and `check-servers` found it (W37, patch 0034).
+- **Nimbus's features task read only `nimbus.fml.yaml`**, not `onboarding.fml.yaml`, which it includes: a change to
+  the onboarding's cards was never generated, and the release showed Mozilla's terms card for encriox's (W37, patch
+  0035). A debug build shows no onboarding: what a card says is seen in a release.
+- **Fenix's version code is read once in a Gradle daemon's life**, the hour of its first configuration: two releases
+  from one daemon carry one code, which Play takes once. The release runs in a daemon of its own (W37).
 - **Gradle keeps the objdir mach named**, in the checkout's `.gradle/mach-environment-cache`, keyed on the mozconfig's
   text alone: an arm64 build after an `ENCRIOX_TARGET` one went to that one's objdir. `build` removes it (W37).
 - **A Gradle run with a bundle in it builds no APK per ABI**: Fenix turns its ABI splits off for the whole run, and

@@ -13,7 +13,9 @@ both named *161.0-1*, which Firefox's own build had hidden behind *161.0-release
 machine, as encri's companions do; encriox has an upload key of its own. About lists encriox's privacy notice, and
 the onboarding opens with encriox's welcome, which links it and says encriox collects nothing (patch 0031).
 `check-servers` ran on a phone with network for the first time, the A20, and found encriox fetching popular sites'
-icons from Mozilla's image CDN, which the privacy notice does not name: it fetches none (patch 0034). `scripts/build`
+icons from Mozilla's image CDN, which the privacy notice does not name: it fetches none (patch 0034). The release
+showed Mozilla's terms card where encriox's welcome was meant, as Gradle never generated the card again; it does
+(patch 0035). Two releases from one Gradle run's daemon carried one version code; each has its own. `scripts/build`
 builds for Waydroid's x86_64 too, in an objdir of its own, given `ENCRIOX_TARGET`.
 
 ### A site, a privacy notice and a logo (2026-12-07)

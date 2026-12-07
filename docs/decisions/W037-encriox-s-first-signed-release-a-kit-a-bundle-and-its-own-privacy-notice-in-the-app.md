@@ -1,8 +1,8 @@
 # W37 — encriox's first signed release: an upload key, a kit for the key machine, a bundle for one ABI, and its own privacy notice in the app
 
 *2026-12-07 · accepted on the user's word (below). Patches 0031, the privacy notice in About and the onboarding,
-0032, a bundle for the ABI Gecko is built for, 0033, the release's version name, and 0034, no icon from Mozilla's
-image CDN; `scripts/release/`; the release type's bundle; `ENCRIOX_TARGET`. **Flagged for veto on seven points**
+0032, a bundle for the ABI Gecko is built for, 0033, the release's version name, 0034, no icon from Mozilla's
+image CDN, and 0035, Nimbus's features generated again when an included file changes; `scripts/release/`; the release type's bundle; `ENCRIOX_TARGET`. **Flagged for veto on seven points**
 (below).*
 
 #### What the user decided
@@ -49,11 +49,25 @@ image CDN; `scripts/release/`; the release type's bundle; `ENCRIOX_TARGET`. **Fl
    read without the icon it names for each, all of them on `prod-images.merino.prod.webservices.mozgcp.net`. The icons
    component and the home's popular sites asked for them; a site's icon comes from the site once it is visited, and a
    popular site the home suggests shows a generated one. The manifest itself stays, its sites, titles and ranks.
-9. **`ENCRIOX_TARGET` builds a debug build for another ABI**, `x86_64-linux-android` for Waydroid on bigtab01, in an
+9. **Patch 0035, Nimbus's features task reads the FML files beside its manifest**, which the manifest includes and
+   the generator reads, and Gradle did not: patch 0031's card never reached the app (below).
+10. **The release runs Gradle in a daemon of its own, configured afresh**, so that its version code is its own hour's
+    (below).
+11. **`ENCRIOX_TARGET` builds a debug build for another ABI**, `x86_64-linux-android` for Waydroid on bigtab01, in an
    objdir of its own, `obj-encriox-<target>`, beside arm64's. `kit.sh` unsets it: the release is arm64's (flag 2).
 
 #### Found and fixed
 
+- **The release showed Mozilla's terms card**, on the A20, the 09d692e kit's APK signed with this machine's debug key:
+  *Welcome to Firefox*, the Firefox Terms of Use, Firefox's privacy notice, and that Firefox sends Mozilla diagnostic
+  and interaction data, under encriox's logo. Patch 0031 had turned the card on again for encriox's text, which is in
+  `onboarding.fml.yaml`; the Nimbus plugin's task took `nimbus.fml.yaml`, which includes it, as its one input of the
+  app's own, so the task stayed up to date and Fenix's generated card, from 2026-11-26, was built in, in debug and
+  release alike. A debug build shows no onboarding, and the debug build's tests ran the card's handler, not its text
+  (patch 0035). The kits from 8c310bf and 09d692e hold it, and neither is signed.
+- **Two releases from one Gradle daemon carry one version code**: Fenix reads the hour once in a daemon's life, a
+  `lazy` value, and the 09d692e kit, built at 22:14, said 19:00, the hour of the daemon's first release, as the 8c310bf
+  kit had. Play takes a version code once (`scripts/build`).
 - **encriox fetched site icons from Mozilla**, `prod-images.merino.prod.webservices.mozgcp.net`: `check-servers`'
   first run on a phone with network, the A20's, failed on it. Android Components' icons component takes each popular
   site's icon from the Merino manifest's URL before the site's own, and its home suggests popular sites
@@ -80,6 +94,12 @@ image CDN; `scripts/release/`; the release type's bundle; `ENCRIOX_TARGET`. **Fl
   which failed it, its sockets reaching two addresses; with patch 0034, Remote Settings and the page alone, one
   address, and it passed. It had started the browser behind the A20's lock screen, asleep, and waited for a secret
   that never came: it wakes the phone first since.
+- **The other checks on the A20**, with patch 0034's debug build: `check-plaintext` passed, the page's marker in no
+  file, no icon or thumbnail on disk, and Fenix's five Room databases sealed; `check-lease` passed, the browser in
+  front 990 seconds on a lease of 900, renewed three times, and named in encri's notification; `check-rekey` passed
+  once it scrolled in the A20's own measure, its three stores sealed again under their next keys, History keeping the
+  page, and the start after changing nothing. Its swipe had begun below the A20's screen, at the G6's points, and a
+  row not yet laid out was tapped at its corner, [0,0].
 - **About's *Privacy notice*** on the A20, below *Crashes*, opening https://syshlted.github.io/encriox/privacy/ in a
   tab.
 - **The debug build with patch 0034** in 52 minutes, most of Gecko compiled again after the run that had gone to the
