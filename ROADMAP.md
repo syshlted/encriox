@@ -227,7 +227,7 @@ sources are there, and are not repeated here:
    notification's *Lock* would end encriox's lease alone, not every app's (W27). The pin moves to an encri-api commit
    with version 4~~ **built 2026-12-06 (W35)**, at encri-api `eea56ac`, every prefix from 0013 built; owed, ~~all of
    it~~ ~~`scripts/check-lease` run on a phone, with the G6's owner there to unlock~~ **passed on the G6 the same
-   day**, and W35's four flags.
+   day**, ~~and W35's four flags~~ **W35's four flags confirmed 2026-12-07**: item 7 is done.
 
 ## Before the first release
 

@@ -2,7 +2,7 @@
 
 *2026-12-06 · built on the user's word ("ok let's commit the roadmap for encriox, and start the migration to the new
 contract. Let's get all of the apps on the new api version."), `ROADMAP.md`'s item 7. **Flagged for veto on four
-points** (below). Built at every prefix from 0013, and **run on the G6** with its owner's unlock, after two rounds of
+points** (below), **all four confirmed 2026-12-07** ("I read the vetoes in W35. They all look good."). Built at every prefix from 0013, and **run on the G6** with its owner's unlock, after two rounds of
 `check-lease` that waited for it in vain (below).*
 
 #### What was built
@@ -48,6 +48,8 @@ points** (below). Built at every prefix from 0013, and **run on the G6** with it
   moves the button, with the fingerprint button above it. It now waits a second and reads up to three times.
 
 #### Flagged for veto
+
+**All four confirmed by the user, 2026-12-07.**
 
 1. **The browser renews its lease while it holds its keys**, in the background too, for the five minutes it stays open
    there (W27, W31): a lease held exactly as long as the keys, never longer, where L29's heartbeat could hold one

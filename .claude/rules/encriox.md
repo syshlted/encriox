@@ -191,4 +191,4 @@ from Android 8 (W36).
 
 - The rest of `ROADMAP.md`'s item 6: `check-servers` on a phone with network, the other checks, which need a harness
   or the screens (W33), the icons, from the user's logo (W36), and the first usable build, signed.
-- W26's, W30's, W32's, W33's, W34's and W35's flags.
+- W26's, W30's, W32's, W33's and W34's flags; W35's are confirmed.
