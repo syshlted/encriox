@@ -4,6 +4,15 @@ What happened, newest first. Why is in `docs/decisions/`, and what is next is in
 
 ## Unreleased
 
+### A site, a privacy notice and a logo (2026-12-07)
+
+encriox has a site, `site/`, built with Hugo for GitHub Pages, with a privacy notice of its own: encriox collects
+nothing, and the notice says what the browser contacts and why (W36). Its logo is the user's artwork, an ox on a
+globe, traced into `branding/encriox.svg`, and licensed under CC BY-SA 4.0: it is the app's icon too, on the
+launcher, inside the app and in its notification, beside the name, and Fenix's choice of Firefox's icons is gone
+(patch 0029). The launcher's shortcuts, *New tab* among them, named Firefox's package and so opened Firefox; they
+open encriox (patch 0030). Not yet published.
+
 ### A lease of its own, on encri-api's contract version 4 (2026-12-06)
 
 encriox is built against encri-api `eea56ac`, contract version 4, where each app unlocks the vault for itself and

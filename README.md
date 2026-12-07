@@ -25,4 +25,5 @@ Its sibling on Chromium is encrimium, a project of its own, still to come.
 
 Licensed under the [Mozilla Public License 2.0](LICENSE), every file
 ([W2](docs/decisions/W002-mpl-2-0-for-the-whole-repository.md)). encri-client, the library it reaches the vault
-through, is Apache-2.0.
+through, is Apache-2.0. The logo, [`branding/`](branding/), is CC BY-SA 4.0
+([W36](docs/decisions/W036-a-site-on-github-pages-a-privacy-notice-of-its-own-and-a-logo-under-cc-by-sa.md)).

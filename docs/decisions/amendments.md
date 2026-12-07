@@ -103,5 +103,11 @@ Each entry corrects a record. Its bold lead names the record possessively ("W1's
 - **W22's first flag, what a page's tag says** (2026-11-26, W28): that the page is one sealed under the key and changed
   in nothing since, not where it belongs nor that it is the newest copy of it; page 1's first 32 bytes are under no
   tag.
+- **W2's first decision, every file MPL-2.0** (2026-12-07, W36): the logo, `branding/`, the user's artwork and its
+  trace, is CC BY-SA 4.0, by SystemHalted, the user's choice; the code, the site's included, stays MPL-2.0.
+- **W34's account of Report broken site** (2026-12-07, W36): it sends Mozilla Glean's `broken-site-report` ping,
+  the page's address, the user's description, the browser's add-ons and tracking protection's state among it, and
+  only its *Send more info* opens webcompat.com, whose form files a public issue on GitHub. W34 said it sent the
+  page's address to webcompat.com.
 - **W9's first flag, the rebase's cost** (2026-11-29, W34): measured once, on Firefox 162.0b3: rebased, two of nineteen
   patches and four files of the nine since to resolve by hand, about 15 minutes.
