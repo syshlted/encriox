@@ -115,7 +115,20 @@ image CDN, and 0035, Nimbus's features generated again when an included file cha
   in front, and the checks wait for the tablet to be free. Waydroid refuses `run-as`, so `check-plaintext` and
   `check-rekey` cannot read the browser's files there, and its encri, 0.1.0 of 2026-12-02, is older than encri's
   leases (encri D150, 2026-12-05), which `check-lease` needs.
-- **Not seen yet**: the S9, whose vault refused the passphrase on file and waits for its owner; encriox on Waydroid.
+- **The S9 and Waydroid**, with the tip's debug builds, arm64's and x86_64's, each vault unlocked by its owner: the
+  passphrases on file opened neither, and the checks typed nothing, `PASSPHRASES` empty, waiting five minutes for the
+  owner. On the S9 `check-plaintext`, `check-servers` and `check-rekey` passed; on Waydroid `check-servers`. Each
+  reached Remote Settings' three hosts, `content-signature-2.cdn.mozilla.net`,
+  `firefox-settings-attachments.cdn.mozilla.net` and `firefox.settings.services.mozilla.com`, and the page, and nothing
+  else. `check-lease` ran on neither: their encri is 0.1.0, older than leases, the S9's signed for release. That encri
+  asked its consent again for the browser it had let in, as it does for an app updated or reinstalled; the A20's,
+  newer, did not. On Waydroid, Back after the passphrase closed encri, and Keepass2Android's autofill suggestion stood
+  over encri's window in uiautomator's dump, so a check typing the passphrase there fails.
+- **What the app's screens say of Firefox and Mozilla**, on the A20, the tip's debug build: the home screen, the menu,
+  its *More* and *Extensions*, History, Bookmarks, Downloads, Settings' top level, About, a custom tab and its menu read
+  through uiautomator, and nothing names Firefox or Mozilla but About's two lines, *encriox debug is built on Firefox,
+  Mozilla's browser. It is not made, supported or endorsed by Mozilla.* and the release it is built on. The custom
+  tab's menu says *Open in encriox debug* and *Powered by encriox debug*.
 
 #### Rejected
 

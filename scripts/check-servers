@@ -23,7 +23,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 serial=${1:?usage: check-servers <adb serial> [package]}
 package=${2:-com.systemhalted.encriox.debug}
 adb="${ADB:-$HOME/Android/Sdk/platform-tools/adb} -s $serial"
-passphrases=${PASSPHRASES:-$HOME/.config/encri-images/test-vaults}
+passphrases=${PASSPHRASES-$HOME/.config/encri-images/test-vaults}
+# With PASSPHRASES empty nothing is typed, and the phone's owner has five minutes to unlock, as check-lease waits.
+wait=30
+[ -n "$passphrases" ] || wait=300
 page=${PAGE:-https://example.org/}
 config=/data/local/tmp/$package-geckoview-config.yaml
 work=$(mktemp -d)
@@ -69,8 +72,8 @@ $adb shell am start -n "$package/.App" >/dev/null
 tries=0
 until log | grep -q 'profile secret given'; do
     tries=$((tries + 1))
-    [ $tries -le 30 ] || fail "$package did not get the profile's secret"
-    [ -z "$(centre Passphrase)" ] || unlock
+    [ $tries -le $wait ] || fail "$package did not get the profile's secret"
+    [ -z "$passphrases" ] || [ -z "$(centre Passphrase)" ] || unlock
     sleep 1
 done
 sleep "${HOME_WAIT:-60}"

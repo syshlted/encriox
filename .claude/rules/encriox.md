@@ -159,6 +159,9 @@ from Android 8 (W36).
   0035). A debug build shows no onboarding: what a card says is seen in a release.
 - **Fenix's version code is read once in a Gradle daemon's life**, the hour of its first configuration: two releases
   from one daemon carry one code, which Play takes once. The release runs in a daemon of its own (W37).
+- **The S9's and Waydroid's vaults do not open with the passphrases on file** (2026-12-07): their owner unlocks, and
+  a check runs with `PASSPHRASES` empty, typing nothing and waiting five minutes. On Waydroid, Back after typing
+  closes encri, and Keepass2Android's autofill suggestion hides encri's window from uiautomator (W37).
 - **Gradle keeps the objdir mach named**, in the checkout's `.gradle/mach-environment-cache`, keyed on the mozconfig's
   text alone: an arm64 build after an `ENCRIOX_TARGET` one went to that one's objdir. `build` removes it (W37).
 - **A Gradle run with a bundle in it builds no APK per ABI**: Fenix turns its ABI splits off for the whole run, and

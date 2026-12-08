@@ -23,7 +23,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 serial=${1:?usage: check-plaintext <adb serial> [package]}
 package=${2:-com.systemhalted.encriox.debug}
 adb="${ADB:-$HOME/Android/Sdk/platform-tools/adb} -s $serial"
-passphrases=${PASSPHRASES:-$HOME/.config/encri-images/test-vaults}
+passphrases=${PASSPHRASES-$HOME/.config/encri-images/test-vaults}
+# With PASSPHRASES empty nothing is typed, and the phone's owner has five minutes to unlock, as check-lease waits.
+wait=30
+[ -n "$passphrases" ] || wait=300
 port=8643
 marker="ENCRIOX$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
 work=$(mktemp -d)
@@ -49,8 +52,8 @@ $adb shell am start -n "$package/.App" >/dev/null
 tries=0
 until log | grep -q 'profile secret given'; do
     tries=$((tries + 1))
-    [ $tries -le 30 ] || fail "$package did not get the profile's secret"
-    [ -z "$(centre Passphrase)" ] || unlock
+    [ $tries -le $wait ] || fail "$package did not get the profile's secret"
+    [ -z "$passphrases" ] || [ -z "$(centre Passphrase)" ] || unlock
     sleep 1
 done
 # A URL of this run's own, so that no cache answers with an earlier run's page, and history would hold the marker.
