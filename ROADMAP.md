@@ -218,8 +218,10 @@ sources are there, and are not repeated here:
      **made 2026-11-20**, `encriox-app-signing`, with a transparency key of its own, by the suite's key tool, each
      password in its store and seen by no one (the superproject's `keys/`); then ~~its entry in encri-api's registry,
      `registry/com.systemhalted.encriox.app` with a floor (W8, encri D130)~~ **its entry written 2026-11-27**, encri-api's
-     L28, on the branch `registry-encriox` for the user's review, then encri's pin at a commit with it. **Its upload
-     key made 2026-12-07** (W37), once Google Play had the app, and `config/release-certificates` naming all three.
+     L28, ~~on a branch for the user's review, then encri's pin at a commit with it~~ **merged 2026-12-08**, its three
+     flags confirmed, and encri's pin moved to it, `a0bd10b` (encri's `58ef4e8`): a phone recognizes encriox from the
+     first encri built there. **Its upload key made 2026-12-07** (W37), once Google Play had the app, and
+     `config/release-certificates` naming all three.
    - **The first usable build**, signed, on the S9, the A20 and the S24, the S24's rounds each named to the user
      first (W17, flag 1), and used for some days. Then a signed build at every Firefox release, every two weeks.
      **A kit for it, 2026-12-07 (W37)**: `scripts/release/kit.sh` builds the APK and the Play bundle from a commit
