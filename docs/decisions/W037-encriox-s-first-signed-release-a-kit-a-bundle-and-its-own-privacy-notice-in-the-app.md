@@ -120,10 +120,13 @@ image CDN, and 0035, Nimbus's features generated again when an included file cha
   owner. On the S9 `check-plaintext`, `check-servers` and `check-rekey` passed; on Waydroid `check-servers`. Each
   reached Remote Settings' three hosts, `content-signature-2.cdn.mozilla.net`,
   `firefox-settings-attachments.cdn.mozilla.net` and `firefox.settings.services.mozilla.com`, and the page, and nothing
-  else. `check-lease` ran on neither: their encri is 0.1.0, older than leases, the S9's signed for release. That encri
-  asked its consent again for the browser it had let in, as it does for an app updated or reinstalled; the A20's,
-  newer, did not. On Waydroid, Back after the passphrase closed encri, and Keepass2Android's autofill suggestion stood
-  over encri's window in uiautomator's dump, so a check typing the passphrase there fails.
+  else. `check-lease` could not run on the S9, whose encri is 0.1.0, older than leases, and signed for release. On
+  Waydroid it passed on 2026-12-08, once its encri was replaced, its data kept, by encri's debug build of 2026-12-05,
+  which has leases: the browser in front 990 seconds on a lease of 900, renewed three times, and named in encri's
+  notification, *Open to encriox debug*. The 0.1.0 encri asked its consent again for the browser it had let in, as it
+  does for an app updated or reinstalled; the A20's, newer, did not. On Waydroid, Back after the passphrase closed
+  encri, and Keepass2Android's autofill suggestion stood over encri's window in uiautomator's dump, so a check typing
+  the passphrase there fails.
 - **What the app's screens say of Firefox and Mozilla**, on the A20, the tip's debug build: the home screen, the menu,
   its *More* and *Extensions*, History, Bookmarks, Downloads, Settings' top level, About, a custom tab and its menu read
   through uiautomator, and nothing names Firefox or Mozilla but About's two lines, *encriox debug is built on Firefox,
